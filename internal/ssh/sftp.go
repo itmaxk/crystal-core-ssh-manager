@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -94,31 +95,7 @@ func UploadFile(ctx context.Context, req UploadRequest) (string, error) {
 	}
 	defer sftpClient.Close()
 
-	remoteDir := req.RemoteDir
-	if remoteDir == "" {
-		remoteDir = "/tmp"
-	}
-
 	fileName := filepath.Base(req.LocalPath)
-	remotePath := path.Join(remoteDir, fileName)
-
-	remoteFile, err := sftpClient.Create(remotePath)
-	if err != nil {
-		return "", fmt.Errorf("create remote file %s: %w", remotePath, err)
-	}
-	defer remoteFile.Close()
-
-	reportErr := func(err error) {
-		if req.OnProgress != nil {
-			req.OnProgress(UploadProgress{
-				HostID:     req.HostID,
-				FileName:   fileName,
-				TotalBytes: stat.Size(),
-				Error:      err.Error(),
-			})
-		}
-	}
-
 	pr := &progressReader{
 		ctx:      ctx,
 		reader:   localFile,
@@ -128,8 +105,8 @@ func UploadFile(ctx context.Context, req UploadRequest) (string, error) {
 		onUpdate: req.OnProgress,
 	}
 
-	buf := make([]byte, 64*1024)
-	if _, err := io.CopyBuffer(remoteFile, pr, buf); err != nil {
+	remotePath, err := saveUpload(sftpClient, req.RemoteDir, fileName, pr)
+	if err != nil {
 		if req.OnProgress != nil {
 			req.OnProgress(UploadProgress{
 				HostID:     req.HostID,
@@ -140,12 +117,7 @@ func UploadFile(ctx context.Context, req UploadRequest) (string, error) {
 				Error:      err.Error(),
 			})
 		}
-		return "", fmt.Errorf("sftp copy: %w", err)
-	}
-	// Close на SFTP-файле сбрасывает последние записи — его ошибку нельзя терять.
-	if err := remoteFile.Close(); err != nil {
-		reportErr(err)
-		return "", fmt.Errorf("finalize remote file: %w", err)
+		return "", err
 	}
 
 	if req.OnProgress != nil {
@@ -161,6 +133,64 @@ func UploadFile(ctx context.Context, req UploadRequest) (string, error) {
 	}
 
 	return remotePath, nil
+}
+
+func saveUpload(client *sftp.Client, remoteDir, fileName string, src io.Reader) (string, error) {
+	if remoteDir != "" {
+		remotePath := path.Join(remoteDir, fileName)
+		file, err := client.Create(remotePath)
+		if err != nil {
+			return "", fmt.Errorf("create remote file %s: %w", remotePath, err)
+		}
+		if err := copyUpload(file, src); err != nil {
+			return "", err
+		}
+		return remotePath, nil
+	}
+
+	// Начальный каталог SFTP задаёт сервер (в том числе при chroot).
+	home, err := client.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("resolve remote home: %w", err)
+	}
+	dir := path.Join(home, "crystal-core-uploads")
+	if err := client.MkdirAll(dir); err != nil {
+		return "", fmt.Errorf("create upload directory %s: %w", dir, err)
+	}
+
+	// Публикуем файл только после успешного Close, чтобы оборванная передача
+	// не оставила под исходным именем часть файла и не испортила предыдущую копию.
+	remotePath := path.Join(dir, fileName)
+	tmp := path.Join(dir, ".crystal-core-"+rand.Text()+".part")
+	file, err := client.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if err != nil {
+		return "", fmt.Errorf("create upload in %s: %w", dir, err)
+	}
+	if err := copyUpload(file, src); err != nil {
+		_ = client.Remove(tmp)
+		return "", err
+	}
+	rename := client.Rename
+	if _, ok := client.HasExtension("posix-rename@openssh.com"); ok {
+		rename = client.PosixRename
+	}
+	if err := rename(tmp, remotePath); err != nil {
+		_ = client.Remove(tmp)
+		return "", fmt.Errorf("finalize upload %s: %w", remotePath, err)
+	}
+	return remotePath, nil
+}
+
+func copyUpload(file *sftp.File, src io.Reader) error {
+	_, err := io.Copy(file, src)
+	closeErr := file.Close()
+	if err != nil {
+		return fmt.Errorf("sftp copy: %w", err)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("finalize remote file: %w", closeErr)
+	}
+	return nil
 }
 
 type progressReader struct {

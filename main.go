@@ -93,11 +93,10 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
-		// Нативный drop файлов: WebView не отдаёт реальные пути File-объектов,
-		// поэтому SFTP Dropzone получает пути через runtime.OnFileDrop.
+		// OnFileDrop получает пути из событий WebView. Отключение WebViewDrop
+		// блокирует перетаскивание из файлового менеджера на Windows и Linux.
 		DragAndDrop: &options.DragAndDrop{
-			EnableFileDrop:     true,
-			DisableWebViewDrop: true,
+			EnableFileDrop: true,
 		},
 		OnStartup:     application.Startup,
 		OnDomReady:    application.DomReady,

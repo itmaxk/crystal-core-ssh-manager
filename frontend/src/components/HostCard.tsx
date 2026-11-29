@@ -17,6 +17,7 @@ interface HostCardProps {
   activeSessions: number;
   tunnels: TunnelSummary[];
   isSelected: boolean;
+  isDropTarget: boolean;
   uploadProgress?: number | null;
   confirmProd?: boolean;
   onSelect: (hostId: string, multi: boolean) => void;
@@ -29,10 +30,6 @@ interface HostCardProps {
   onDelete?: (hostId: string) => void;
 }
 
-// Нативный drop Wails: элемент с этим CSS-свойством становится целью, а на время
-// перетаскивания получает класс .wails-drop-target-active (см. index.css).
-const DROP_TARGET_STYLE = { '--wails-drop-target': 'drop' } as React.CSSProperties;
-
 export const HostCard: React.FC<HostCardProps> = ({
   host,
   keyName,
@@ -40,6 +37,7 @@ export const HostCard: React.FC<HostCardProps> = ({
   activeSessions,
   tunnels,
   isSelected,
+  isDropTarget,
   uploadProgress,
   confirmProd = true,
   onSelect,
@@ -94,8 +92,7 @@ export const HostCard: React.FC<HostCardProps> = ({
       onClick={(e) => onSelect(host.id, e.ctrlKey || e.metaKey)}
       onDoubleClick={() => onConnect(host.id)}
       data-host-id={host.id}
-      style={DROP_TARGET_STYLE}
-      className={`host-card group relative overflow-hidden rounded-xl border p-3.5 pl-4 transition-all select-none ${
+      className={`group relative overflow-hidden rounded-xl border p-3.5 pl-4 transition-all select-none ${
         host.is_temporary ? 'border-dashed' : 'border-solid'
       } ${
         isSelected
@@ -107,12 +104,14 @@ export const HostCard: React.FC<HostCardProps> = ({
     >
       <div className={`absolute bottom-0 left-0 top-0 w-[3px] ${ENV_STRIPE[host.env_tag]}`} />
 
-      <div className="drop-overlay pointer-events-none absolute inset-0 z-20 hidden flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-blue-500 bg-blue-500/15 backdrop-blur-sm">
-        <Upload className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-        <span className="text-xs font-medium text-blue-700 dark:text-blue-200">
-          {host.key_id ? 'Загрузить по SFTP в /tmp' : 'Назначьте ключ для SFTP'}
-        </span>
-      </div>
+      {isDropTarget && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-blue-500 bg-blue-500/15 backdrop-blur-sm">
+          <Upload className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+          <span className="text-center text-xs font-medium text-blue-700 dark:text-blue-200">
+            {host.key_id ? 'Отпустите для загрузки в ~/crystal-core-uploads/' : 'Назначьте ключ для SFTP'}
+          </span>
+        </div>
+      )}
 
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">

@@ -31,6 +31,15 @@ type Section = 'hosts' | 'temporary' | 'tunnels' | 'keys' | 'settings';
 const DRAG_STYLE = { '--wails-draggable': 'drag' } as React.CSSProperties;
 const NO_DRAG_STYLE = { '--wails-draggable': 'no-drag' } as React.CSSProperties;
 
+function hostIdAt(target: EventTarget | null) {
+  return target instanceof Element ? target.closest<HTMLElement>('[data-host-id]')?.dataset.hostId : undefined;
+}
+
+// WebKitGTK может представить файлы из файлового менеджера как список URI без типа Files.
+function isFileDrag(e: React.DragEvent) {
+  return e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/uri-list');
+}
+
 export function App() {
   const {
     hosts, keys, pings, sessions, tunnelsByHost, uploads, selectedHostIds, agentAvailable, agentKeyCount, envFilter,
@@ -42,6 +51,8 @@ export function App() {
   } = useSSHStore();
 
   const [activeSection, setActiveSection] = useState<Section>('hosts');
+  const [dragTarget, setDragTarget] = useState<EventTarget | null>(null);
+  const dropHostId = hostIdAt(dragTarget);
   const [tunnelHostFilter, setTunnelHostFilter] = useState('');
   const [bootstrapOpen, setBootstrapOpen] = useState(false);
   const [bootstrapTarget, setBootstrapTarget] = useState<ParsedTarget | null>(null);
@@ -77,12 +88,13 @@ export function App() {
     const offUpd = EventsOn('update:progress', (p: any) => useUpdateStore.getState().onProgress(p.done, p.total));
     TrayAvailable().then(setTrayAvailable).catch(() => setTrayAvailable(false));
 
-    // Quick SFTP Dropzone: Wails отдаёт реальные пути файлов и координаты drop.
+    // Пути берём только из нативного события Wails; цель — карточка в точке сброса.
     OnFileDrop((x, y, paths) => {
-      const card = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-host-id]');
-      const hostId = card?.dataset.hostId;
-      if (hostId && paths.length > 0) uploadFiles(hostId, paths);
-    }, true);
+      setDragTarget(null);
+      const hostId = hostIdAt(document.elementFromPoint(x, y));
+      const files = paths.filter(Boolean);
+      if (hostId && files.length > 0) uploadFiles(hostId, files);
+    }, false);
 
     const handleKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') clearSelection(); };
     window.addEventListener('keydown', handleKeyDown);
@@ -152,8 +164,28 @@ export function App() {
     return map;
   }, [keys]);
 
+  const handleFileDrag = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    setDragTarget(e.target);
+  };
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-transparent text-neutral-900 dark:text-neutral-100">
+    <div
+      className="flex h-screen w-screen flex-col overflow-hidden bg-transparent text-neutral-900 dark:text-neutral-100"
+      onDragEnter={handleFileDrag}
+      onDragOver={handleFileDrag}
+      onDragLeave={(e) => {
+        // При переходе между дочерними элементами dragleave старой цели может
+        // прийти после dragenter новой, а relatedTarget в WebKit бывает пустым.
+        setDragTarget((current) => current === e.target ? null : current);
+      }}
+      onDrop={(e) => {
+        if (isFileDrag(e)) e.preventDefault();
+        setDragTarget(null);
+      }}
+    >
       <header style={DRAG_STYLE} className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-black/10 px-4 dark:border-white/10">
         <div className="flex items-center gap-2 text-xs font-semibold tracking-tight">
           <CrystalLogo className="h-5 w-5 shrink-0" />
@@ -297,6 +329,7 @@ export function App() {
                     activeSessions={sessionCountByHost[host.id] || 0}
                     tunnels={tunnelsByHost[host.id] || []}
                     isSelected={selectedHostIds.includes(host.id)}
+                    isDropTarget={dropHostId === host.id}
                     uploadProgress={uploads[host.id]}
                     onSelect={toggleSelectHost}
                     onConnect={(id) => connectHosts([id], 'tabs')}
