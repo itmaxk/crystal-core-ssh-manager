@@ -29,11 +29,14 @@
 * **One-Click Bootstrap:** 4-шаговая настройка нового VPS по паролю с подтверждением HostKey, идемпотентной записью в `~/.ssh/authorized_keys` через `stdin`, верификацией входа строго по ключу и затиранием пароля из памяти.
 * **Менеджер SSH-туннелей:** Local (`-L`), Remote (`-R`), Dynamic SOCKS5 (`-D`), keepalive 20 сек, экспоненциальный реконнект (2–30 сек).
 * **Quick SFTP Dropzone:** перетаскивание файлов на карточку сервера для загрузки по SFTP в `~/crystal-core-uploads/` удалённого пользователя. Папка создаётся при первой загрузке; карточка показывает прогресс передачи.
+* **Группы серверов:** встроенные Prod / Stage / Dev / Infra и пользовательские группы с собственным цветом; CRUD групп, фильтр списка, цветовая полоска карточки. Переименование переносит серверы, удаление пользовательской группы переводит их в Dev.
+* **Флаги стран:** при подключении страна определяется по IP сервера через публичные geo-сервисы и сохраняется в базе. Ручной выбор флага блокирует автопереопределение; предусмотрен возврат к автодетекту.
 * **Мониторинг доступности:** фоновый TCP-пинг порта SSH раз в 45 сек (до 10 параллельных горутин) с отображением RTT в мс.
 * **Синхронизация с `~/.ssh/config`:** атомарный экспорт в изолированный блок `# BEGIN CRYSTAL-CORE SSH MANAGER ... # END CRYSTAL-CORE SSH MANAGER`.
 
 ## 4. Модель данных (SQLite)
 Файл БД: `%APPDATA%\CrystalCoreSSHManager\vault.db` (Windows), `~/Library/Application Support/CrystalCoreSSHManager/vault.db` (macOS), `~/.config/CrystalCoreSSHManager/vault.db` (Linux).
 * `ssh_keys` — `id`, `name`, `key_type`, `fingerprint`, `public_key`, `private_key_enc` (BLOB), `passphrase_enc` (BLOB), `is_default`.
-* `hosts` — `id`, `name`, `hostname`, `port`, `username`, `key_id` (FK), `jump_host_id` (FK), `env_tag`, `tab_color`, `is_temporary`, `last_connected_at`.
+* `hosts` — `id`, `name`, `hostname`, `port`, `username`, `key_id` (FK), `jump_host_id` (FK), `env_tag` (имя группы), `tab_color`, `is_temporary`, `country_code` (ISO 3166-1 alpha-2), `country_locked` (флаг выбран вручную), `last_connected_at`.
+* `host_groups` — `name` (PK, совпадает с `hosts.env_tag`), `color`, `builtin`, `sort_order`.
 * `tunnels` — `id`, `host_id` (FK), `name`, `direction` (`L`/`R`/`D`), `local_addr`, `remote_addr`, `auto_start`.

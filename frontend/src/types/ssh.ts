@@ -1,4 +1,13 @@
-export type EnvTag = 'prod' | 'stage' | 'dev' | 'infra';
+/** Имя группы серверов: встроенные prod/stage/dev/infra или своя группа. */
+export type EnvTag = string;
+
+export interface HostGroup {
+  name: string;
+  color: string;
+  builtin: boolean;
+  sort_order: number;
+  host_count: number;
+}
 
 export interface SSHKey {
   id: string;
@@ -21,6 +30,8 @@ export interface Host {
   env_tag: EnvTag;
   tab_color: string;
   is_temporary: boolean;
+  country_code: string;
+  country_locked: boolean;
   last_connected_at?: string | null;
 }
 
@@ -35,6 +46,8 @@ export interface HostDraft {
   env_tag: EnvTag;
   tab_color: string;
   is_temporary: boolean;
+  country_code: string;
+  country_locked: boolean;
 }
 
 export type TunnelDirection = 'L' | 'R' | 'D';

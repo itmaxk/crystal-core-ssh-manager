@@ -23,6 +23,8 @@ export function CopyKeyPassphrase(arg1:string):Promise<app.SecretCopied>;
 
 export function CopyRDPPassword(arg1:string):Promise<app.SecretCopied>;
 
+export function DeleteGroup(arg1:string):Promise<number>;
+
 export function DeleteHost(arg1:string):Promise<void>;
 
 export function DeleteKey(arg1:string):Promise<void>;
@@ -59,6 +61,8 @@ export function InstallUpdate():Promise<void>;
 
 export function ListAllTunnels():Promise<Array<db.Tunnel>>;
 
+export function ListGroups():Promise<Array<db.HostGroup>>;
+
 export function ListHosts():Promise<Array<db.Host>>;
 
 export function ListKeys():Promise<Array<db.SSHKey>>;
@@ -66,6 +70,8 @@ export function ListKeys():Promise<Array<db.SSHKey>>;
 export function ListTunnels(arg1:string):Promise<Array<db.Tunnel>>;
 
 export function LockKeys():Promise<number>;
+
+export function LookupCountry(arg1:string):Promise<string>;
 
 export function OpenRDP(arg1:string):Promise<void>;
 
@@ -83,13 +89,19 @@ export function RunBootstrap(arg1:app.BootstrapInput):Promise<ssh.BootstrapResul
 
 export function RunHostScript(arg1:string,arg2:string):Promise<void>;
 
+export function SaveGroup(arg1:app.GroupInput):Promise<db.HostGroup>;
+
 export function SaveHost(arg1:db.Host):Promise<db.Host>;
+
+export function SaveHostWithCountry(arg1:db.Host):Promise<db.Host>;
 
 export function SaveRDPCredentials(arg1:app.RDPCredentialsInput):Promise<void>;
 
 export function SaveTunnel(arg1:db.Tunnel):Promise<db.Tunnel>;
 
 export function SetDefaultKey(arg1:string):Promise<void>;
+
+export function SetHostCountry(arg1:string,arg2:string,arg3:boolean):Promise<db.Host>;
 
 export function SetupAgentUser(arg1:app.AgentSetupInput):Promise<app.AgentSetupResult>;
 

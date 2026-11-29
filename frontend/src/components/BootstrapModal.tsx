@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { CancelBootstrap, ResolveHostKey, RunBootstrap } from '../../wailsjs/go/app/App';
-import { EnvTag, ParsedTarget, SSHKey } from '../types/ssh';
+import { EnvTag, HostGroup, ParsedTarget, SSHKey } from '../types/ssh';
 
 type BootstrapStep = 'connect_password' | 'deploy_key' | 'verify_key' | 'done';
 
@@ -18,6 +18,7 @@ interface HostKeyInfo {
 interface BootstrapModalProps {
   isOpen: boolean;
   keys: SSHKey[];
+  groups: HostGroup[];
   initialTarget?: ParsedTarget | null;
   initialKeyId?: string;
   onClose: () => void;
@@ -38,15 +39,8 @@ const STEPS: { id: BootstrapStep; label: string }[] = [
   { id: 'done', label: 'Готово к работе' },
 ];
 
-const ENV_OPTIONS: { value: EnvTag; label: string; color: string }[] = [
-  { value: 'dev', label: 'Dev', color: 'bg-[#107C10]' },
-  { value: 'stage', label: 'Stage', color: 'bg-[#FFB900]' },
-  { value: 'prod', label: 'Prod', color: 'bg-[#E81123]' },
-  { value: 'infra', label: 'Infra', color: 'bg-[#0078D4]' },
-];
-
 export const BootstrapModal: React.FC<BootstrapModalProps> = ({
-  isOpen, keys, initialTarget, initialKeyId, onClose, onSaveAndConnect,
+  isOpen, keys, groups, initialTarget, initialKeyId, onClose, onSaveAndConnect,
 }) => {
   const [hostname, setHostname] = useState(initialTarget?.hostname ?? '');
   const [port, setPort] = useState(initialTarget?.port ?? 22);
@@ -62,7 +56,8 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [serverName, setServerName] = useState('');
-  const [envTag, setEnvTag] = useState<EnvTag>('dev');
+  const defaultGroup = groups.find((g) => g.name === 'dev')?.name ?? groups[0]?.name ?? 'dev';
+  const [envTag, setEnvTag] = useState<EnvTag>(defaultGroup);
 
   // Сбрасываем форму только при открытии окна (а не при каждом обновлении
   // списка ключей), чтобы не потерять введённые данные.
@@ -78,6 +73,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
     setCurrentStep(null);
     setPendingHostKey(null);
     setError(null);
+    setEnvTag(groups.find((g) => g.name === 'dev')?.name ?? groups[0]?.name ?? 'dev');
   }, [isOpen, initialTarget, initialKeyId]);
 
   useEffect(() => {
@@ -244,10 +240,10 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
                     <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">Имя сервера</label>
                     <input type="text" value={serverName} onChange={(e) => setServerName(e.target.value)} className="w-full rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {ENV_OPTIONS.map((opt) => (
-                      <button key={opt.value} type="button" onClick={() => setEnvTag(opt.value)} className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium ${envTag === opt.value ? 'border-blue-500 bg-blue-500/10 text-blue-700 dark:text-blue-300' : 'border-black/10 dark:border-white/10'}`}>
-                        <span className={`h-2 w-2 rounded-full ${opt.color}`} /> {opt.label}
+                  <div className="flex flex-wrap gap-1.5">
+                    {groups.map((opt) => (
+                      <button key={opt.name} type="button" onClick={() => setEnvTag(opt.name)} className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${envTag === opt.name ? 'border-blue-500 bg-blue-500/10 text-blue-700 dark:text-blue-300' : 'border-black/10 dark:border-white/10'}`}>
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: opt.color }} /> {opt.name}
                       </button>
                     ))}
                   </div>

@@ -5,37 +5,57 @@ import {
   ConnectHosts,
   CopyKeyPassphrase,
   CopyRDPPassword,
+  DeleteGroup,
   DeleteHost,
   DeleteTunnel,
   GetHostStatuses,
   GetTunnelStatuses,
+  ListGroups,
   ListHosts,
   ListAllTunnels,
   ListKeys,
+  LookupCountry,
   OpenRDP,
   RefreshHostsStatus,
   RunHostScript,
+  SaveGroup,
   SaveHost,
+  SaveHostWithCountry,
   SaveRDPCredentials,
   SaveTunnel,
+  SetHostCountry,
   StartTunnel,
   StopTunnel,
   UploadFileToHost,
 } from '../../wailsjs/go/app/App';
 import { db } from '../../wailsjs/go/models';
 import {
-  EnvTag, Host, HostDraft, ParsedTarget, SSHKey, TunnelDirection, TunnelDraft, TunnelState, TunnelSummary,
+  EnvTag, Host, HostDraft, HostGroup, ParsedTarget, SSHKey, TunnelDirection, TunnelDraft, TunnelState, TunnelSummary,
 } from '../types/ssh';
 
 export const errorMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
-export const ENV_TAB_COLOR: Record<EnvTag, string> = {
+/** Цвета по умолчанию для встроенных групп. */
+export const ENV_TAB_COLOR: Record<string, string> = {
   prod: '#E81123',
   stage: '#FFB900',
   dev: '#107C10',
   infra: '#0078D4',
 };
+
+/** Палитра для пользовательских групп. */
+export const GROUP_COLORS = ['#E81123', '#FFB900', '#107C10', '#0078D4', '#8764B8', '#038387', '#E3008C', '#69797E'];
+
+/** Цвет группы: из базы, для встроенных — значение по умолчанию, иначе серый. */
+export const groupColor = (name: string, groups: HostGroup[]): string =>
+  groups.find((g) => g.name === name)?.color ?? ENV_TAB_COLOR[name] ?? '#69797E';
+
+export interface GroupDraft {
+  original_name?: string;
+  name: string;
+  color: string;
+}
 
 /** Пароль в буфере обмена: source — `rdp:<tunnelId>` или `key:<keyId>`. */
 export interface SecretClip {
@@ -49,6 +69,7 @@ export type SecretSource = { kind: 'rdp' | 'key'; id: string };
 interface SSHStore {
   hosts: Host[];
   keys: SSHKey[];
+  groups: HostGroup[];
   pings: Record<string, number | null>;
   sessions: Record<string, string>;
   tunnelsByHost: Record<string, TunnelSummary[]>;
@@ -56,7 +77,7 @@ interface SSHStore {
   selectedHostIds: string[];
   agentAvailable: boolean;
   agentKeyCount: number;
-  envFilter: 'all' | EnvTag;
+  envFilter: EnvTag | null;
   isLoading: boolean;
   notice: { kind: 'error' | 'info'; text: string } | null;
   secretClip: SecretClip | null;
@@ -68,12 +89,16 @@ interface SSHStore {
   onSecretCleared: () => void;
   runHostScript: (hostId: string, script: string) => Promise<boolean>;
   pinHost: (hostId: string) => Promise<void>;
-  saveHost: (draft: HostDraft) => Promise<void>;
+  saveHost: (draft: HostDraft, updateCountry: boolean) => Promise<void>;
   deleteHost: (hostId: string) => Promise<void>;
   uploadFiles: (hostId: string, paths: string[]) => Promise<void>;
+  saveGroup: (draft: GroupDraft) => Promise<HostGroup>;
+  deleteGroup: (name: string) => Promise<number>;
+  lookupCountry: (hostname: string) => Promise<string>;
+  setHostCountry: (hostId: string, code: string, locked: boolean) => Promise<void>;
   loadInitial: () => Promise<void>;
   refreshPings: () => void;
-  setEnvFilter: (filter: 'all' | EnvTag) => void;
+  setEnvFilter: (filter: EnvTag | null) => void;
   toggleSelectHost: (hostId: string, multi: boolean) => void;
   clearSelection: () => void;
   connectHosts: (hostIds: string[], mode: 'tabs' | 'split') => Promise<void>;
@@ -101,12 +126,14 @@ interface SSHStore {
     start: boolean
   ) => Promise<{ created: number; errors: string[] }>;
   onUploadProgressEvent: (hostId: string, percent: number, done: boolean, hasError: boolean) => void;
+  onGeoEvent: (hostId: string, hostname: string, countryCode: string) => void;
   setAgentStatus: (available: boolean, keyCount: number) => void;
 }
 
 export const useSSHStore = create<SSHStore>((set, get) => ({
   hosts: [],
   keys: [],
+  groups: [],
   pings: {},
   sessions: {},
   tunnelsByHost: {},
@@ -114,7 +141,7 @@ export const useSSHStore = create<SSHStore>((set, get) => ({
   selectedHostIds: [],
   agentAvailable: true,
   agentKeyCount: 0,
-  envFilter: 'all',
+  envFilter: null,
   isLoading: false,
   notice: null,
   secretClip: null,
@@ -165,9 +192,10 @@ export const useSSHStore = create<SSHStore>((set, get) => ({
     }
   },
 
-  saveHost: async (draft) => {
+  saveHost: async (draft, updateCountry) => {
     // Ошибку пробрасываем в форму, чтобы показать её рядом с полями.
-    await SaveHost(db.Host.createFrom({
+    const save = updateCountry ? SaveHostWithCountry : SaveHost;
+    await save(db.Host.createFrom({
       ...draft,
       id: draft.id ?? '',
       key_id: draft.key_id || null,
@@ -199,24 +227,81 @@ export const useSSHStore = create<SSHStore>((set, get) => ({
     }
   },
 
+  saveGroup: async (draft) => {
+    try {
+      const group = await SaveGroup({
+        original_name: draft.original_name ?? '',
+        name: draft.name,
+        color: draft.color,
+      });
+      if (draft.original_name && get().envFilter === draft.original_name) set({ envFilter: group.name });
+      await get().loadInitial();
+      return group as HostGroup;
+    } catch (err) {
+      get().notify('error', `Группа: ${errorMessage(err)}`);
+      throw err;
+    }
+  },
+
+  deleteGroup: async (name) => {
+    try {
+      const moved = await DeleteGroup(name);
+      await get().loadInitial();
+      if (moved > 0) {
+        get().notify('info', `Группа «${name}» удалена. Серверов перенесено в dev: ${moved}`);
+      }
+      return moved;
+    } catch (err) {
+      get().notify('error', `Группа: ${errorMessage(err)}`);
+      throw err;
+    }
+  },
+
+  lookupCountry: (hostname) => LookupCountry(hostname),
+
+  setHostCountry: async (hostId, code, locked) => {
+    try {
+      const host = await SetHostCountry(hostId, code, locked);
+      set((state) => ({
+        hosts: state.hosts.map((h) =>
+          h.id === hostId ? { ...h, country_code: host.country_code, country_locked: host.country_locked } : h
+        ),
+      }));
+    } catch (err) {
+      get().notify('error', `Флаг страны: ${errorMessage(err)}`);
+    }
+  },
+
   loadInitial: async () => {
     set({ isLoading: true });
     try {
-      const [hosts, keys, statuses, agentKeys] = await Promise.all([
-        ListHosts(),
+      const [keys, groups, statuses, agentKeys] = await Promise.all([
         ListKeys(),
+        ListGroups(),
         GetHostStatuses(),
         AgentKeyCount().catch(() => -1),
       ]);
+
+      // Не затираем ручной выбор или событие геолокации устаревшим списком.
+      let before: Host[];
+      let hosts: db.Host[];
+      do {
+        before = get().hosts;
+        hosts = await ListHosts();
+      } while (before !== get().hosts);
 
       const pings: Record<string, number | null> = {};
       for (const [id, st] of Object.entries(statuses || {})) {
         pings[id] = st.online ? (st.latency_ms ?? 0) : null;
       }
+      const nextGroups = (groups || []) as HostGroup[];
+      const filter = get().envFilter;
 
       set({
         hosts: (hosts || []) as Host[],
         keys: (keys || []) as SSHKey[],
+        groups: nextGroups,
+        envFilter: nextGroups.some((g) => g.name === filter) ? filter : null,
         pings,
         agentAvailable: agentKeys >= 0,
         agentKeyCount: agentKeys >= 0 ? agentKeys : 0,
@@ -277,6 +362,8 @@ export const useSSHStore = create<SSHStore>((set, get) => ({
             env_tag: 'dev',
             tab_color: ENV_TAB_COLOR.dev,
             is_temporary: true,
+            country_code: '',
+            country_locked: false,
           }),
           key_id: keyId || null,
         }));
@@ -299,7 +386,7 @@ export const useSSHStore = create<SSHStore>((set, get) => ({
         username: data.username,
         key_id: data.key_id,
         env_tag: data.env_tag,
-        tab_color: ENV_TAB_COLOR[data.env_tag],
+        tab_color: groupColor(data.env_tag, get().groups),
         is_temporary: false,
       }));
 
@@ -454,6 +541,14 @@ export const useSSHStore = create<SSHStore>((set, get) => ({
   onUploadProgressEvent: (hostId, percent, done, hasError) =>
     set((state) => ({
       uploads: { ...state.uploads, [hostId]: done || hasError ? null : percent },
+    })),
+
+  // Фоновое определение страны при подключении: обновляем флаг на карточке.
+  onGeoEvent: (hostId, hostname, countryCode) =>
+    set((state) => ({
+      hosts: state.hosts.map((h) =>
+        h.id === hostId && h.hostname === hostname && !h.country_locked ? { ...h, country_code: countryCode } : h
+      ),
     })),
 
   setAgentStatus: (agentAvailable, agentKeyCount) => set({ agentAvailable, agentKeyCount }),

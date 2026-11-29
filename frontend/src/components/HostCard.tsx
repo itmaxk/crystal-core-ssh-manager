@@ -2,13 +2,8 @@ import React, { useState } from 'react';
 import { ArrowLeftRight, KeyRound, Loader2, Monitor, Pencil, Pin, Play, Rocket, Trash2, Upload } from 'lucide-react';
 import { Host, TunnelSummary } from '../types/ssh';
 import { isRDPTunnel, portOf } from './TunnelManager';
-
-const ENV_STRIPE: Record<Host['env_tag'], string> = {
-  prod: 'bg-[#E81123]',
-  stage: 'bg-[#FFB900]',
-  dev: 'bg-[#107C10]',
-  infra: 'bg-[#0078D4]',
-};
+import { CountryFlag } from './CountryFlag';
+import { countryName } from '../utils/countries';
 
 interface HostCardProps {
   host: Host;
@@ -18,6 +13,7 @@ interface HostCardProps {
   tunnels: TunnelSummary[];
   isSelected: boolean;
   isDropTarget: boolean;
+  groupColor: string;
   uploadProgress?: number | null;
   confirmProd?: boolean;
   onSelect: (hostId: string, multi: boolean) => void;
@@ -27,6 +23,7 @@ interface HostCardProps {
   onEdit?: (hostId: string) => void;
   onVpsSetup?: (hostId: string) => void;
   onOpenRDP?: (tunnelId: string) => Promise<void>;
+  onPickCountry?: (hostId: string) => void;
   onDelete?: (hostId: string) => void;
 }
 
@@ -38,6 +35,7 @@ export const HostCard: React.FC<HostCardProps> = ({
   tunnels,
   isSelected,
   isDropTarget,
+  groupColor,
   uploadProgress,
   confirmProd = true,
   onSelect,
@@ -47,6 +45,7 @@ export const HostCard: React.FC<HostCardProps> = ({
   onEdit,
   onVpsSetup,
   onOpenRDP,
+  onPickCountry,
   onDelete,
 }) => {
   const [prodConfirmPending, setProdConfirmPending] = useState(false);
@@ -102,7 +101,7 @@ export const HostCard: React.FC<HostCardProps> = ({
           : 'border-black/10 bg-white/60 hover:bg-white/80 dark:border-white/10 dark:bg-neutral-900/55 dark:hover:bg-neutral-900/75'
       } ${isOffline ? 'opacity-70' : ''} backdrop-blur-md`}
     >
-      <div className={`absolute bottom-0 left-0 top-0 w-[3px] ${ENV_STRIPE[host.env_tag]}`} />
+      <div className="absolute bottom-0 left-0 top-0 w-[3px]" style={{ backgroundColor: groupColor }} />
 
       {isDropTarget && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-blue-500 bg-blue-500/15 backdrop-blur-sm">
@@ -115,7 +114,19 @@ export const HostCard: React.FC<HostCardProps> = ({
 
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">{host.name}</h3>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onPickCountry?.(host.id); }}
+              onDoubleClick={(e) => e.stopPropagation()}
+              title={host.country_code ? `Страна: ${countryName(host.country_code)}${host.country_locked ? ' (выбрана вручную)' : ''}` : 'Определить страну'}
+              aria-label="Флаг страны"
+              className="shrink-0 rounded px-0.5 py-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <CountryFlag code={host.country_code} placeholder />
+            </button>
+            <h3 className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">{host.name}</h3>
+          </div>
           <p className="truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
             {host.username}@{host.hostname}:{host.port}
           </p>

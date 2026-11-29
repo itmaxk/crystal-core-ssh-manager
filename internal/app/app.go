@@ -20,6 +20,7 @@ import (
 	"ssh-launcher/internal/cli"
 	"ssh-launcher/internal/crypto"
 	"ssh-launcher/internal/db"
+	"ssh-launcher/internal/geo"
 	"ssh-launcher/internal/ipc"
 	sshsvc "ssh-launcher/internal/ssh"
 	"ssh-launcher/internal/ssh/agent"
@@ -55,6 +56,8 @@ type App struct {
 	hostKeyCh       chan bool
 
 	agentAccessMu sync.Mutex
+
+	geo *geo.Resolver
 }
 
 var tabColorRe = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
@@ -98,6 +101,7 @@ func (a *App) Startup(ctx context.Context) {
 	}
 	a.store = store
 	a.vault = vault
+	a.geo = geo.New()
 	a.pubKeyDir = filepath.Join(filepath.Dir(dbPath), db.PubKeyDirName)
 	a.syncPubKeys()
 
@@ -316,6 +320,16 @@ func (a *App) ListHosts() ([]db.Host, error) {
 }
 
 func (a *App) SaveHost(h db.Host) (*db.Host, error) {
+	return a.saveHost(h, false)
+}
+
+// SaveHostWithCountry сохраняет выбор из формы вместе с остальными полями.
+// Обычный SaveHost при редактировании оставляет флаг, который сейчас в базе.
+func (a *App) SaveHostWithCountry(h db.Host) (*db.Host, error) {
+	return a.saveHost(h, true)
+}
+
+func (a *App) saveHost(h db.Host, updateCountry bool) (*db.Host, error) {
 	if err := a.ready(); err != nil {
 		return nil, err
 	}
@@ -337,10 +351,16 @@ func (a *App) SaveHost(h db.Host) (*db.Host, error) {
 	if h.Name == "" {
 		h.Name = h.Hostname
 	}
-	switch h.EnvTag {
-	case "", "prod", "stage", "dev", "infra":
-	default:
-		return nil, fmt.Errorf("invalid env tag %q", h.EnvTag)
+	h.EnvTag = strings.TrimSpace(h.EnvTag)
+	if h.EnvTag == "" {
+		h.EnvTag = "dev"
+	}
+	h.CountryCode = strings.ToUpper(strings.TrimSpace(h.CountryCode))
+	if h.CountryCode != "" && !geo.ValidCode(h.CountryCode) {
+		return nil, errors.New("неверный код страны")
+	}
+	if h.CountryLocked && h.CountryCode == "" {
+		return nil, errors.New("для ручного флага выберите страну")
 	}
 	if !tabColorRe.MatchString(h.TabColor) {
 		h.TabColor = "#2D7D9A"
@@ -374,7 +394,10 @@ func (a *App) SaveHost(h db.Host) (*db.Host, error) {
 		}
 		prev = existing
 	}
-	if err := a.store.Hosts.Upsert(a.ctx, &h); err != nil {
+	if err := a.store.Hosts.Upsert(a.ctx, &h, updateCountry); err != nil {
+		if errors.Is(err, db.ErrGroupNotFound) {
+			return nil, fmt.Errorf("группа «%s» не найдена", h.EnvTag)
+		}
 		return nil, err
 	}
 	a.RefreshHostsStatus()
@@ -485,7 +508,18 @@ func (a *App) ConnectHosts(hostIDs []string, mode string) error {
 	if mode == string(terminal.ModeSplit) {
 		launchMode = terminal.ModeSplit
 	}
-	return a.launcher.Launch(exePath, specs, launchMode)
+	return a.launchSessions(exePath, specs, launchMode)
+}
+
+func (a *App) launchSessions(exePath string, specs []terminal.SessionSpec, mode terminal.LaunchMode) error {
+	if err := a.launcher.Launch(exePath, specs, mode); err != nil {
+		return err
+	}
+	// Геолокация не задерживает открытие терминала, в том числе с vps-setup.
+	for _, spec := range specs {
+		go a.refreshHostCountry(spec.HostID)
+	}
+	return nil
 }
 
 // RunHostScript открывает вкладку терминала и выполняет на сервере один из
@@ -514,7 +548,7 @@ func (a *App) RunHostScript(hostID, script string) error {
 			return fmt.Errorf("prepare key for %s: %w", host.Name, err)
 		}
 	}
-	return a.launcher.Launch(exePath, []terminal.SessionSpec{{
+	return a.launchSessions(exePath, []terminal.SessionSpec{{
 		HostID:    host.ID,
 		SessionID: uuid.NewString(),
 		Title:     host.Name + " · " + script,
@@ -983,7 +1017,7 @@ func (a *App) StartTunnel(tunnelID, hostID string) error {
 	}
 
 	// TunnelManager.Start затирает ключевой материал сам.
-	return a.tunnels.Start(sshsvc.TunnelConfig{
+	err = a.tunnels.Start(sshsvc.TunnelConfig{
 		ID:            target.ID,
 		Direction:     sshsvc.TunnelDirection(target.Direction),
 		LocalAddr:     target.LocalAddr,
@@ -994,6 +1028,10 @@ func (a *App) StartTunnel(tunnelID, hostID string) error {
 		PrivateKeyPEM: privPEM,
 		Passphrase:    passphrase,
 	})
+	if err == nil && !host.CountryLocked {
+		go a.refreshHostCountry(host.ID)
+	}
+	return err
 }
 
 func (a *App) StopTunnel(tunnelID string) {

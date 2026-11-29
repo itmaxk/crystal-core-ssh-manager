@@ -22,6 +22,7 @@ type Store struct {
 	DB      *sql.DB
 	Keys    *KeysRepo
 	Hosts   *HostsRepo
+	Groups  *GroupsRepo
 	Tunnels *TunnelsRepo
 	path    string
 }
@@ -71,6 +72,7 @@ func Open(dbPath string) (*Store, error) {
 		DB:      sqlDB,
 		Keys:    &KeysRepo{db: sqlDB},
 		Hosts:   &HostsRepo{db: sqlDB},
+		Groups:  &GroupsRepo{db: sqlDB},
 		Tunnels: &TunnelsRepo{db: sqlDB},
 		path:    dbPath,
 	}, nil
@@ -102,6 +104,7 @@ func runMigrations(db *sql.DB) error {
 	}{
 		{1, "migrations/001_init.sql"},
 		{2, "migrations/002_rdp_credentials.sql"},
+		{3, "migrations/003_host_groups.sql"},
 	}
 
 	for _, m := range migrations {

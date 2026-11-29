@@ -39,6 +39,15 @@ func seedApp(t *testing.T, a *App) (keyID, bastionID, innerID string) {
 func TestBackupRoundTripToFreshInstall(t *testing.T) {
 	src := newTestApp(t)
 	keyID, bastionID, innerID := seedApp(t, src)
+	if _, err := src.SetHostCountry(innerID, "DE", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.SaveGroup(GroupInput{Name: "QA", Color: "#8764B8"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.SaveHost(db.Host{Name: "qa", Hostname: "qa.example", Username: "root", EnvTag: "QA"}); err != nil {
+		t.Fatal(err)
+	}
 
 	path := filepath.Join(t.TempDir(), "b"+backup.Extension)
 	if err := src.writeBackup(path, []byte("long password")); err != nil {
@@ -57,8 +66,12 @@ func TestBackupRoundTripToFreshInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.KeysAdded != 1 || sum.HostsAdded != 2 || sum.TunnelsAdded != 1 || sum.Skipped != 0 {
+	if sum.KeysAdded != 1 || sum.HostsAdded != 3 || sum.TunnelsAdded != 1 || sum.Skipped != 0 {
 		t.Fatalf("unexpected summary: %+v", sum)
+	}
+	qa, err := dst.store.Groups.Get(dst.ctx, "QA")
+	if err != nil || qa.Color != "#8764B8" || qa.Builtin || qa.HostCount != 1 {
+		t.Fatalf("custom group after import: %+v, %v", qa, err)
 	}
 
 	inner, err := dst.store.Hosts.GetByID(dst.ctx, innerID)
@@ -67,6 +80,9 @@ func TestBackupRoundTripToFreshInstall(t *testing.T) {
 	}
 	if inner.JumpHostID == nil || *inner.JumpHostID != bastionID || inner.KeyID == nil || *inner.KeyID != keyID {
 		t.Fatalf("references lost: %+v", inner)
+	}
+	if inner.CountryCode != "DE" || !inner.CountryLocked {
+		t.Fatalf("manual flag lost on import: %+v", inner)
 	}
 	// Приватный ключ перешифрован мастер-ключом новой машины.
 	k, err := dst.store.Keys.GetByID(dst.ctx, keyID)
@@ -82,13 +98,13 @@ func TestBackupRoundTripToFreshInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.KeysAdded != 0 || sum.KeysExisting != 1 || sum.HostsAdded != 0 || sum.HostsUpdated != 2 || sum.TunnelsUpdated != 1 {
+	if sum.KeysAdded != 0 || sum.KeysExisting != 1 || sum.HostsAdded != 0 || sum.HostsUpdated != 3 || sum.TunnelsUpdated != 1 {
 		t.Fatalf("re-import summary: %+v", sum)
 	}
 	keys, _ := dst.ListKeys()
 	hosts, _ := dst.ListHosts()
 	tunnels, _ := dst.ListAllTunnels()
-	if len(keys) != 1 || len(hosts) != 2 || len(tunnels) != 1 {
+	if len(keys) != 1 || len(hosts) != 3 || len(tunnels) != 1 {
 		t.Fatalf("duplicates after re-import: %d keys, %d hosts, %d tunnels", len(keys), len(hosts), len(tunnels))
 	}
 }

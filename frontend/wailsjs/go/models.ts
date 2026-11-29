@@ -247,6 +247,22 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class GroupInput {
+	    original_name: string;
+	    name: string;
+	    color: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new GroupInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.original_name = source["original_name"];
+	        this.name = source["name"];
+	        this.color = source["color"];
+	    }
+	}
 	export class ImportSummary {
 	    keys_added: number;
 	    keys_existing: number;
@@ -321,6 +337,8 @@ export namespace db {
 	    env_tag: string;
 	    tab_color: string;
 	    is_temporary: boolean;
+	    country_code: string;
+	    country_locked: boolean;
 	    last_connected_at?: string;
 	    created_at: string;
 	
@@ -340,8 +358,30 @@ export namespace db {
 	        this.env_tag = source["env_tag"];
 	        this.tab_color = source["tab_color"];
 	        this.is_temporary = source["is_temporary"];
+	        this.country_code = source["country_code"];
+	        this.country_locked = source["country_locked"];
 	        this.last_connected_at = source["last_connected_at"];
 	        this.created_at = source["created_at"];
+	    }
+	}
+	export class HostGroup {
+	    name: string;
+	    color: string;
+	    builtin: boolean;
+	    sort_order: number;
+	    host_count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new HostGroup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.color = source["color"];
+	        this.builtin = source["builtin"];
+	        this.sort_order = source["sort_order"];
+	        this.host_count = source["host_count"];
 	    }
 	}
 	export class SSHKey {

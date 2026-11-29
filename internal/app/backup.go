@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"ssh-launcher/internal/backup"
 	"ssh-launcher/internal/crypto"
 	"ssh-launcher/internal/db"
+	"ssh-launcher/internal/geo"
 	sshsvc "ssh-launcher/internal/ssh"
 )
 
@@ -29,10 +31,11 @@ type backupKey struct {
 }
 
 type backupPayload struct {
-	ExportedAt time.Time   `json:"exported_at"`
-	Keys       []backupKey `json:"keys"`
-	Hosts      []db.Host   `json:"hosts"`
-	Tunnels    []db.Tunnel `json:"tunnels"`
+	ExportedAt time.Time      `json:"exported_at"`
+	Keys       []backupKey    `json:"keys"`
+	Groups     []db.HostGroup `json:"groups,omitempty"`
+	Hosts      []db.Host      `json:"hosts"`
+	Tunnels    []db.Tunnel    `json:"tunnels"`
 	// Пароли RDP по ID туннеля (логин и домен лежат в самих туннелях).
 	RDPPasswords map[string]string `json:"rdp_passwords,omitempty"`
 }
@@ -101,8 +104,12 @@ func (a *App) buildBackup() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	groups, err := a.store.Groups.List(a.ctx)
+	if err != nil {
+		return nil, err
+	}
 
-	p := backupPayload{ExportedAt: time.Now().UTC(), Hosts: hosts, Tunnels: tunnels}
+	p := backupPayload{ExportedAt: time.Now().UTC(), Groups: groups, Hosts: hosts, Tunnels: tunnels}
 	for _, summary := range keys {
 		k, err := a.store.Keys.GetByID(a.ctx, summary.ID)
 		if err != nil {
@@ -139,6 +146,9 @@ func (a *App) buildBackup() ([]byte, error) {
 	}
 	if p.Hosts == nil {
 		p.Hosts = []db.Host{}
+	}
+	if p.Groups == nil {
+		p.Groups = []db.HostGroup{}
 	}
 	if p.Tunnels == nil {
 		p.Tunnels = []db.Tunnel{}
@@ -221,6 +231,31 @@ func (a *App) applyBackup(p *backupPayload) (*ImportSummary, error) {
 		sum.KeysAdded++
 	}
 
+	// --- Группы: до серверов, чтобы env_tag ссылался на существующую группу ---
+	for _, g := range p.Groups {
+		name := strings.TrimSpace(g.Name)
+		if name == "" {
+			continue
+		}
+		if existing, err := a.store.Groups.Get(a.ctx, name); err == nil {
+			// Цвет пользовательской группы мог быть изменён — восстанавливаем его.
+			if tabColorRe.MatchString(g.Color) && existing.Color != g.Color {
+				if _, err := a.store.Groups.Update(a.ctx, name, name, g.Color); err != nil {
+					return sum, fmt.Errorf("группа %q: %w", name, err)
+				}
+			}
+			continue
+		}
+		color := g.Color
+		if !tabColorRe.MatchString(color) {
+			color = "#69797E"
+		}
+		if err := a.store.Groups.Create(a.ctx, &db.HostGroup{Name: name, Color: color}); err != nil &&
+			!errors.Is(err, db.ErrGroupExists) {
+			return sum, fmt.Errorf("группа %q: %w", name, err)
+		}
+	}
+
 	// --- Серверы: сначала без jump-хостов, чтобы не зависеть от порядка ---
 	restart := map[string]bool{} // хосты, чьи туннели нужно переподключить
 	imported := map[string]db.Host{}
@@ -234,13 +269,15 @@ func (a *App) applyBackup(p *backupPayload) (*ImportSummary, error) {
 		if h.Name == "" {
 			h.Name = h.Hostname
 		}
-		switch h.EnvTag {
-		case "prod", "stage", "dev", "infra":
-		default:
+		if _, err := a.store.Groups.Get(a.ctx, h.EnvTag); err != nil {
 			h.EnvTag = "dev"
 		}
 		if !tabColorRe.MatchString(h.TabColor) {
 			h.TabColor = "#2D7D9A"
+		}
+		h.CountryCode = strings.ToUpper(strings.TrimSpace(h.CountryCode))
+		if !geo.ValidCode(h.CountryCode) {
+			h.CountryCode, h.CountryLocked = "", false
 		}
 		if h.KeyID != nil {
 			if id, ok := keyIDMap[*h.KeyID]; ok {
@@ -263,7 +300,8 @@ func (a *App) applyBackup(p *backupPayload) (*ImportSummary, error) {
 		} else {
 			sum.HostsAdded++
 		}
-		if err := a.store.Hosts.Upsert(a.ctx, &h); err != nil {
+		// В старых копиях страны ещё не было: сохраняем локальный ручной выбор.
+		if err := a.store.Hosts.Upsert(a.ctx, &h, h.CountryCode != ""); err != nil {
 			return sum, fmt.Errorf("сервер %q: %w", h.Name, err)
 		}
 		h.JumpHostID = jump
@@ -282,7 +320,7 @@ func (a *App) applyBackup(p *backupPayload) (*ImportSummary, error) {
 			continue
 		}
 		cur.JumpHostID = h.JumpHostID
-		if err := a.store.Hosts.Upsert(a.ctx, cur); err != nil {
+		if err := a.store.Hosts.Upsert(a.ctx, cur, false); err != nil {
 			return sum, fmt.Errorf("jump-хост для %q: %w", h.Name, err)
 		}
 	}

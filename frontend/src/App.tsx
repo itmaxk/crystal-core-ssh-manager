@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeftRight, Clock, Columns2, KeyRound, Minus, Plus, RefreshCw, Server, Settings, Square, Terminal, X,
+  ArrowLeftRight, Clock, Columns2, KeyRound, Minus, Plus, RefreshCw, Server, Settings, Square, Tags, Terminal, X,
 } from 'lucide-react';
 import {
   EventsOn, OnFileDrop, OnFileDropOff, WindowMinimise, WindowToggleMaximise,
@@ -16,6 +16,8 @@ import { BootstrapModal } from './components/BootstrapModal';
 import { KeyVault } from './components/KeyVault';
 import { TunnelManager } from './components/TunnelManager';
 import { HostForm, hostToDraft, newHostDraft } from './components/HostForm';
+import { GroupManager } from './components/GroupManager';
+import { CountryPicker } from './components/CountryPicker';
 import { BackupPanel } from './components/BackupPanel';
 import { AgentAccessPanel } from './components/AgentAccessPanel';
 import { AboutCard, SidebarPromo } from './components/CrystalCorePromo';
@@ -25,6 +27,7 @@ import { SidebarUpdateBadge, UpdateCard } from './components/Updater';
 import { useUpdateStore } from './store/useUpdateStore';
 import { VPS_SETUP_SCRIPT, VpsSetupDialog } from './components/VpsSetupDialog';
 import { HostDraft, ParsedTarget } from './types/ssh';
+import { useEscape } from './hooks/useEscape';
 
 type Section = 'hosts' | 'temporary' | 'tunnels' | 'keys' | 'settings';
 
@@ -42,12 +45,13 @@ function isFileDrag(e: React.DragEvent) {
 
 export function App() {
   const {
-    hosts, keys, pings, sessions, tunnelsByHost, uploads, selectedHostIds, agentAvailable, agentKeyCount, envFilter,
+    hosts, keys, groups, pings, sessions, tunnelsByHost, uploads, selectedHostIds, agentAvailable, agentKeyCount, envFilter,
     loadInitial, refreshPings, setEnvFilter, toggleSelectHost, clearSelection,
     connectHosts, quickConnect, saveAndConnectHost, saveHost, pinHost, deleteHost, uploadFiles,
+    saveGroup, deleteGroup, setHostCountry, lookupCountry,
     saveTunnel, deleteTunnel, startTunnel, stopTunnel, openRDP, createTunnels,
     notice, notify, dismissNotice, onSecretCleared, runHostScript,
-    onPingEvent, onSessionEvent, onTunnelStatusEvent, onUploadProgressEvent, setAgentStatus,
+    onPingEvent, onSessionEvent, onTunnelStatusEvent, onUploadProgressEvent, onGeoEvent, setAgentStatus,
   } = useSSHStore();
 
   const [activeSection, setActiveSection] = useState<Section>('hosts');
@@ -60,12 +64,16 @@ export function App() {
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [importCount, setImportCount] = useState<number | null>(null);
   const [hostDraft, setHostDraft] = useState<HostDraft | null>(null);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [countryHostId, setCountryHostId] = useState<string | null>(null);
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [vpsSetupHostId, setVpsSetupHostId] = useState<string | null>(null);
   const updateAvailable = useUpdateStore((s) => Boolean(s.info?.available));
   const vpsSetupHost = vpsSetupHostId ? hosts.find((h) => h.id === vpsSetupHostId) : undefined;
   const [trayAvailable, setTrayAvailable] = useState(false);
   const [closeHintHidden, setCloseHintHiddenState] = useState(isCloseHintHidden);
+
+  useEscape(() => setGroupsOpen(false), groupsOpen);
 
   // Крестик и Alt+F4 (через BeforeClose → ui:close_requested) прячут окно в трей.
   const requestClose = useCallback(async () => {
@@ -85,6 +93,7 @@ export function App() {
     const offAgent = EventsOn('agent:status', (st: any) => setAgentStatus(Boolean(st?.available), Number(st?.keys ?? 0)));
     const offClose = EventsOn('ui:close_requested', () => { requestClose(); });
     const offClip = EventsOn('clipboard:cleared', () => onSecretCleared());
+    const offGeo = EventsOn('host:geo', (g: { host_id: string; hostname: string; country_code: string }) => onGeoEvent(g.host_id, g.hostname, g.country_code));
     const offUpd = EventsOn('update:progress', (p: any) => useUpdateStore.getState().onProgress(p.done, p.total));
     TrayAvailable().then(setTrayAvailable).catch(() => setTrayAvailable(false));
 
@@ -100,7 +109,7 @@ export function App() {
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
-      offPing(); offSession(); offTunnel(); offSftp(); offAgent(); offClose(); offClip(); offUpd();
+      offPing(); offSession(); offTunnel(); offSftp(); offAgent(); offClose(); offClip(); offUpd(); offGeo();
       OnFileDropOff();
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -154,7 +163,7 @@ export function App() {
 
   const visibleHosts = useMemo(() => {
     let list = hosts.filter((h) => (activeSection === 'temporary' ? h.is_temporary : !h.is_temporary));
-    if (envFilter !== 'all') list = list.filter((h) => h.env_tag === envFilter);
+    if (envFilter !== null) list = list.filter((h) => h.env_tag === envFilter);
     return list;
   }, [hosts, envFilter, activeSection]);
 
@@ -163,6 +172,10 @@ export function App() {
     for (const k of keys) map[k.id] = k.name;
     return map;
   }, [keys]);
+
+  const groupColorMap = useMemo(() => new Map(groups.map((g) => [g.name, g.color])), [groups]);
+
+  const countryHost = countryHostId ? hosts.find((h) => h.id === countryHostId) : undefined;
 
   const handleFileDrag = (e: React.DragEvent) => {
     if (!isFileDrag(e)) return;
@@ -269,6 +282,16 @@ export function App() {
                 {importCount !== null && <p className="mt-2 text-xs text-neutral-500">Найдено пользовательских хостов: {importCount}</p>}
               </div>
 
+              <div className="rounded-xl border border-black/10 bg-white/65 p-4 backdrop-blur-md dark:border-white/10 dark:bg-neutral-900/60">
+                <div className="text-sm font-medium">Группы серверов</div>
+                <p className="mt-1 text-xs text-neutral-500">
+                  Свои группы для фильтра и цветовой полоски карточек. Встроенные prod/stage/dev/infra можно перекрасить, но не удалить.
+                </p>
+                <div className="mt-3">
+                  <GroupManager groups={groups} onSave={saveGroup} onDelete={deleteGroup} />
+                </div>
+              </div>
+
               <AgentAccessPanel hosts={hosts} />
 
               <AboutCard />
@@ -299,19 +322,36 @@ export function App() {
           {(activeSection === 'hosts' || activeSection === 'temporary') && (
             <>
               <div className="flex items-center justify-between gap-3 px-5 py-3">
-                <div className="flex items-center gap-1.5">
-                  {(['all', 'prod', 'stage', 'dev', 'infra'] as const).map((tag) => (
-                    <button key={tag} onClick={() => setEnvFilter(tag)} className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition ${envFilter === tag ? 'bg-blue-600 text-white' : 'bg-black/5 text-neutral-600 hover:bg-black/10 dark:bg-white/5 dark:text-neutral-300'}`}>
-                      {tag === 'all' ? 'Все' : tag}
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <button onClick={() => setEnvFilter(null)} className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition ${envFilter === null ? 'bg-blue-600 text-white' : 'bg-black/5 text-neutral-600 hover:bg-black/10 dark:bg-white/5 dark:text-neutral-300'}`}>
+                    Все
+                  </button>
+                  {groups.map((g) => (
+                    <button
+                      key={g.name}
+                      onClick={() => setEnvFilter(g.name)}
+                      className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                        envFilter === g.name ? 'bg-blue-600 text-white' : 'bg-black/5 text-neutral-600 hover:bg-black/10 dark:bg-white/5 dark:text-neutral-300'
+                      }`}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: g.color }} />
+                      {g.name}
                     </button>
                   ))}
+                  <button
+                    onClick={() => setGroupsOpen(true)}
+                    title="Создать группу или изменить цвет"
+                    className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-neutral-500 hover:bg-black/5 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100"
+                  >
+                    <Tags className="h-3.5 w-3.5" /> Группы
+                  </button>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button onClick={refreshPings} title="Обновить пинг" aria-label="Обновить пинг" className="flex items-center gap-1.5 whitespace-nowrap rounded-md bg-black/5 px-2.5 py-1 text-xs text-neutral-600 hover:bg-black/10 dark:bg-white/5 dark:text-neutral-300">
                     <RefreshCw className="h-3.5 w-3.5" /> <span className="hidden lg:inline">Обновить пинг</span>
                   </button>
                   <button
-                    onClick={() => setHostDraft({ ...newHostDraft(keys), is_temporary: activeSection === 'temporary' })}
+                    onClick={() => setHostDraft({ ...newHostDraft(keys, groups), is_temporary: activeSection === 'temporary' })}
                     className="flex items-center gap-1.5 whitespace-nowrap rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-500"
                   >
                     <Plus className="h-3.5 w-3.5" /> Добавить сервер
@@ -330,6 +370,7 @@ export function App() {
                     tunnels={tunnelsByHost[host.id] || []}
                     isSelected={selectedHostIds.includes(host.id)}
                     isDropTarget={dropHostId === host.id}
+                    groupColor={groupColorMap.get(host.env_tag) ?? '#69797E'}
                     uploadProgress={uploads[host.id]}
                     onSelect={toggleSelectHost}
                     onConnect={(id) => connectHosts([id], 'tabs')}
@@ -338,6 +379,7 @@ export function App() {
                     onEdit={() => setHostDraft(hostToDraft(host))}
                     onVpsSetup={setVpsSetupHostId}
                     onOpenRDP={openRDP}
+                    onPickCountry={setCountryHostId}
                     onDelete={deleteHost}
                   />
                 ))}
@@ -386,6 +428,42 @@ export function App() {
         </div>
       )}
 
+      {groupsOpen && (
+        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={() => setGroupsOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="groups-dialog-title"
+            onMouseDown={(e) => e.stopPropagation()}
+            className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-black/10 bg-white/95 p-4 shadow-2xl dark:border-white/10 dark:bg-neutral-900/95"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 id="groups-dialog-title" className="text-sm font-semibold">Группы серверов</h2>
+                <p className="text-[11px] text-neutral-500">Своя группа появится в фильтре и на карточках.</p>
+              </div>
+              <button type="button" onClick={() => setGroupsOpen(false)} aria-label="Закрыть" className="rounded-lg p-1.5 text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <GroupManager groups={groups} onSave={saveGroup} onDelete={deleteGroup} />
+          </div>
+        </div>
+      )}
+
+      {countryHost && (
+        <CountryPicker
+          code={countryHost.country_code}
+          locked={countryHost.country_locked}
+          hostName={`${countryHost.name} · ${countryHost.hostname}`}
+          onClose={() => setCountryHostId(null)}
+          onPick={(code, locked) => {
+            void setHostCountry(countryHost.id, code, locked);
+            setCountryHostId(null);
+          }}
+        />
+      )}
+
       {vpsSetupHost && (
         <VpsSetupDialog
           host={vpsSetupHost}
@@ -407,10 +485,13 @@ export function App() {
           initial={hostDraft}
           hosts={hosts}
           keys={keys}
+          groups={groups}
           runningTunnels={(hostDraft.id ? tunnelsByHost[hostDraft.id] ?? [] : []).filter((t) => t.state !== 'stopped' && t.state !== 'error').length}
           onCancel={() => setHostDraft(null)}
-          onSubmit={async (draft) => {
-            await saveHost(draft);
+          onCreateGroup={(name, color) => saveGroup({ name, color })}
+          onDetectCountry={lookupCountry}
+          onSubmit={async (draft, updateCountry) => {
+            await saveHost(draft, updateCountry);
             setHostDraft(null);
             notify('info', draft.id ? `Сервер «${draft.name}» сохранён` : `Сервер «${draft.name}» добавлен`);
           }}
@@ -420,6 +501,7 @@ export function App() {
       <BootstrapModal
         isOpen={bootstrapOpen}
         keys={keys}
+        groups={groups}
         initialTarget={bootstrapTarget}
         initialKeyId={bootstrapKeyId}
         onClose={() => setBootstrapOpen(false)}

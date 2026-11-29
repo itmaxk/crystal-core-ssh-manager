@@ -38,6 +38,10 @@ export function CopyRDPPassword(arg1) {
   return window['go']['app']['App']['CopyRDPPassword'](arg1);
 }
 
+export function DeleteGroup(arg1) {
+  return window['go']['app']['App']['DeleteGroup'](arg1);
+}
+
 export function DeleteHost(arg1) {
   return window['go']['app']['App']['DeleteHost'](arg1);
 }
@@ -110,6 +114,10 @@ export function ListAllTunnels() {
   return window['go']['app']['App']['ListAllTunnels']();
 }
 
+export function ListGroups() {
+  return window['go']['app']['App']['ListGroups']();
+}
+
 export function ListHosts() {
   return window['go']['app']['App']['ListHosts']();
 }
@@ -124,6 +132,10 @@ export function ListTunnels(arg1) {
 
 export function LockKeys() {
   return window['go']['app']['App']['LockKeys']();
+}
+
+export function LookupCountry(arg1) {
+  return window['go']['app']['App']['LookupCountry'](arg1);
 }
 
 export function OpenRDP(arg1) {
@@ -158,8 +170,16 @@ export function RunHostScript(arg1, arg2) {
   return window['go']['app']['App']['RunHostScript'](arg1, arg2);
 }
 
+export function SaveGroup(arg1) {
+  return window['go']['app']['App']['SaveGroup'](arg1);
+}
+
 export function SaveHost(arg1) {
   return window['go']['app']['App']['SaveHost'](arg1);
+}
+
+export function SaveHostWithCountry(arg1) {
+  return window['go']['app']['App']['SaveHostWithCountry'](arg1);
 }
 
 export function SaveRDPCredentials(arg1) {
@@ -172,6 +192,10 @@ export function SaveTunnel(arg1) {
 
 export function SetDefaultKey(arg1) {
   return window['go']['app']['App']['SetDefaultKey'](arg1);
+}
+
+export function SetHostCountry(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SetHostCountry'](arg1, arg2, arg3);
 }
 
 export function SetupAgentUser(arg1) {

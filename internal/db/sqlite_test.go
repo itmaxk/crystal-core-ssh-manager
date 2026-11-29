@@ -60,7 +60,7 @@ func TestOpenMigrateAndCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Host{Name: "web", Hostname: "10.0.0.1", Username: "root", KeyID: &k.ID}
-	if err := store.Hosts.Upsert(ctx, h); err != nil {
+	if err := store.Hosts.Upsert(ctx, h, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Hosts.TouchLastConnected(ctx, h.ID); err != nil {
@@ -105,7 +105,7 @@ func TestTunnelsRepo(t *testing.T) {
 	ctx := context.Background()
 
 	h := &Host{Name: "db", Hostname: "10.0.0.1", Username: "root"}
-	if err := store.Hosts.Upsert(ctx, h); err != nil {
+	if err := store.Hosts.Upsert(ctx, h, false); err != nil {
 		t.Fatal(err)
 	}
 	tn := &Tunnel{HostID: h.ID, Name: "pg", Direction: "L", LocalAddr: "15432", RemoteAddr: "localhost:5432", AutoStart: true}
