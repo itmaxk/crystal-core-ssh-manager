@@ -68,7 +68,18 @@ func (r *GroupsRepo) Get(ctx context.Context, name string) (*HostGroup, error) {
 
 // Create добавляет группу; sort_order ставит её в конец списка.
 func (r *GroupsRepo) Create(ctx context.Context, g *HostGroup) error {
-	_, err := r.db.ExecContext(ctx, `
+	// Имена сравниваем без учёта регистра: иначе рядом со встроенной prod
+	// можно создать «Prod» и обойти подтверждение входа на production.
+	var exists int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT 1 FROM host_groups WHERE name = ? COLLATE NOCASE`, g.Name).Scan(&exists)
+	if err == nil {
+		return ErrGroupExists
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `
 		INSERT INTO host_groups (name, color, builtin, sort_order)
 		VALUES (?, ?, ?, COALESCE((SELECT MAX(sort_order) + 1 FROM host_groups), 0))`,
 		g.Name, g.Color, boolToInt(g.Builtin))
@@ -99,7 +110,9 @@ func (r *GroupsRepo) Update(ctx context.Context, oldName, newName, color string)
 			return 0, ErrGroupBuiltin
 		}
 		var exists int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM host_groups WHERE name = ?`, newName).Scan(&exists)
+		err := tx.QueryRowContext(ctx,
+			`SELECT 1 FROM host_groups WHERE name = ? COLLATE NOCASE AND name <> ?`,
+			newName, oldName).Scan(&exists)
 		if err == nil {
 			return 0, ErrGroupExists
 		}

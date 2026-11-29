@@ -36,6 +36,18 @@ func TestGroupsCRUD(t *testing.T) {
 	if err := store.Groups.Create(ctx, &HostGroup{Name: "qa", Color: "#000000"}); !errors.Is(err, ErrGroupExists) {
 		t.Fatalf("duplicate group error = %v", err)
 	}
+	if err := store.Groups.Create(ctx, &HostGroup{Name: "QA", Color: "#000000"}); !errors.Is(err, ErrGroupExists) {
+		t.Fatalf("case-insensitive duplicate group error = %v", err)
+	}
+	if err := store.Groups.Create(ctx, &HostGroup{Name: "Prod", Color: "#000000"}); !errors.Is(err, ErrGroupExists) {
+		t.Fatalf("lookalike builtin group error = %v", err)
+	}
+	if err := store.Groups.Create(ctx, &HostGroup{Name: "other", Color: "#000000"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Groups.Update(ctx, "qa", "OTHER", "#000000"); !errors.Is(err, ErrGroupExists) {
+		t.Fatalf("case-insensitive rename collision error = %v", err)
+	}
 
 	h := Host{Name: "test", Hostname: "10.0.0.1", Username: "root", EnvTag: "qa"}
 	if err := store.Hosts.Upsert(ctx, &h, false); err != nil {
