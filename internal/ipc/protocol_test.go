@@ -5,13 +5,26 @@ package ipc
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
+// shortRuntimeDir — каталог для сокета: на macOS путь unix-сокета ограничен
+// 104 байтами, а t.TempDir() там слишком длинный.
+func shortRuntimeDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func TestRequestReply(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", shortRuntimeDir(t))
 	got := make(chan Message, 2)
 	srv, err := NewServer(func(msg Message) *Reply {
 		got <- msg
@@ -50,7 +63,7 @@ func TestRequestReply(t *testing.T) {
 }
 
 func TestRequestNoServer(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", shortRuntimeDir(t))
 	if _, err := Request(Message{Type: MsgChatRead}, time.Second); err == nil || !strings.Contains(err.Error(), "ipc dial") {
 		t.Fatalf("expected dial error, got %v", err)
 	}

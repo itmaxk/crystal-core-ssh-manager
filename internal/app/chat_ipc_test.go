@@ -18,7 +18,13 @@ import (
 
 // Сквозной путь агента: CLI --chat → IPC → App → Hub → каталог чата.
 func TestChatCLIEndToEnd(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	// На macOS путь unix-сокета ограничен 104 байтами, а t.TempDir() там длинный.
+	runtimeDir, err := os.MkdirTemp("", "cc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(runtimeDir) })
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
