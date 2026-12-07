@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, FileUp, KeyRound, Lock, Plus, Sparkles, Star, Trash2, X } from 'lucide-react';
-import { DeleteKey, GenerateKey, ImportKey, LockKeys, SetDefaultKey } from '../../wailsjs/go/app/App';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, Copy, Eye, EyeOff, FileUp, KeyRound, Lock, Plus, Sparkles, Star, Trash2, X } from 'lucide-react';
+import { DeleteKey, GenerateKey, GetVaultInfo, ImportKey, LockKeys, SetDefaultKey } from '../../wailsjs/go/app/App';
 import { SSHKey } from '../types/ssh';
 import { SecretCopyButton } from './SecretCopy';
 
@@ -22,7 +22,14 @@ export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh }) => {
   const [error, setError] = useState<string | null>(null);
   const [locking, setLocking] = useState(false);
   const [lockMessage, setLockMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [keyFile, setKeyFile] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    GetVaultInfo()
+      .then((info) => setKeyFile(info.key_source === 'file' ? info.key_file : null))
+      .catch(() => setKeyFile(null));
+  }, []);
 
   const openModal = (mode: 'generate' | 'import') => {
     setName(''); setPassphrase(''); setShowPass(false);
@@ -103,6 +110,16 @@ export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh }) => {
           </button>
         </div>
       </div>
+
+      {keyFile && (
+        <div role="note" className="mb-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Системного хранилища паролей (GNOME Keyring / KWallet) нет, поэтому мастер-ключ лежит в файле{' '}
+            <span className="font-mono">{keyFile}</span> (доступ только у вас). Кто скопирует всю папку настроек, сможет расшифровать ключи.
+          </span>
+        </div>
+      )}
 
       {lockMessage && (
         <p className={`mb-3 text-xs ${lockMessage.error ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>

@@ -18,8 +18,12 @@ export interface ChatStatus {
   error?: string;
 }
 
+/** hub_host_id режима «сервер чата — эта машина» (ChatLocalHub в Go). */
+export const CHAT_LOCAL_HUB = 'local';
+
 export interface ChatState {
   configured: boolean;
+  local: boolean;
   hub_host_id: string;
   hub_name: string;
   hub_address: string;

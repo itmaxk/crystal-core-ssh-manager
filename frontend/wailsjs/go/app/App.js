@@ -110,6 +110,10 @@ export function GetTunnelStatuses() {
   return window['go']['app']['App']['GetTunnelStatuses']();
 }
 
+export function GetVaultInfo() {
+  return window['go']['app']['App']['GetVaultInfo']();
+}
+
 export function GrantAgentAccess(arg1) {
   return window['go']['app']['App']['GrantAgentAccess'](arg1);
 }

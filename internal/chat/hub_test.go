@@ -40,9 +40,10 @@ func (r *recorder) count() int {
 	return len(r.msgs)
 }
 
+// Запас с учётом опроса hub раз в 2 с и медленных раннеров под -race.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("timeout waiting for condition")

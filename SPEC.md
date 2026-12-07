@@ -18,7 +18,7 @@
 | **Backend** | Go 1.26+, Wails v2.17+ |
 | **Frontend** | React 18, TypeScript, Tailwind CSS, Zustand, Lucide Icons |
 | **База данных** | SQLite (`modernc.org/sqlite`, без CGO, режим WAL, встроенные миграции через `PRAGMA user_version`) |
-| **Криптография** | Master Key в системном Keyring (`zalando/go-keyring`, сервис `com.crystalcore.sshmanager`) + AES-256-GCM |
+| **Криптография** | Master Key в системном Keyring (`zalando/go-keyring`, сервис `com.crystalcore.sshmanager`, тайм-аут 5 с); без Secret Service — файл `master.key` (0600), только для пустой базы + AES-256-GCM |
 | **SSH / SFTP** | `golang.org/x/crypto/ssh`, `golang.org/x/crypto/ssh/agent`, `github.com/pkg/sftp` |
 | **IPC** | Named Pipe (`\\.\pipe\crystal-core-ssh-ipc`) на Windows; Unix Domain Socket на macOS/Linux |
 
@@ -32,7 +32,7 @@
 * **Группы серверов:** встроенные Prod / Stage / Dev / Infra и пользовательские группы с собственным цветом; CRUD групп, фильтр списка, цветовая полоска карточки. Переименование переносит серверы, удаление пользовательской группы переводит их в Dev.
 * **Флаги стран:** при подключении страна определяется по IP сервера через публичные geo-сервисы и сохраняется в базе. Ручной выбор флага блокирует автопереопределение; предусмотрен возврат к автодетекту.
 * **Crystal-Core на сервер:** кнопка на карточке открывает вкладку терминала со скриптом `app-install` (релиз linux-amd64/arm64 с проверкой SHA256, WebKitGTK 4.1 через apt, `install-linux.sh` → `~/.local/bin`) или `app-launch` (запуск на открытом рабочем столе пользователя с окружением его сессии из `/proc/<pid>/environ`). Команда для терминала рабочего стола: `~/.local/bin/CrystalCoreSSHManager &`.
-* **Чат людей и ИИ-агентов:** общий чат между установками приложения через сервер-hub из списка хостов (SSH/SFTP по ключу из Key Vault, опрос раз в 2 сек с переподключением 2–30 сек). Хранение на hub — `~/crystal-core-chat/messages/<id>.msg` (заголовки `from`, `kind` human|ai, `machine`, `time`, `file`, `size`, пустая строка, тело; запись через `.tmp` + rename) и `files/<id>/<имя>`; `id` = `<unix-наносекунды>-<6 символов>`. Сообщения из GUI — `human`, из локальной CLI (`--chat read|send|send-file|wait|download`, IPC-запрос к GUI) и shell-помощника `~/crystal-core-chat/cc-chat` — `ai`. Кнопка «Промпт для ИИ» копирует инструкцию для агента. Настройки — `chat.json` в каталоге конфигурации.
+* **Чат людей и ИИ-агентов:** общий чат между установками приложения через сервер-hub из списка хостов (SSH/SFTP по ключу из Key Vault, опрос раз в 2 сек с переподключением 2–30 сек). Хранение на hub — `~/crystal-core-chat/messages/<id>.msg` (заголовки `from`, `kind` human|ai, `machine`, `time`, `file`, `size`, пустая строка, тело; запись через `.tmp` + rename) и `files/<id>/<имя>`; `id` = `<unix-наносекунды>-<6 символов>`. Сообщения из GUI — `human`, из локальной CLI (`--chat read|send|send-file|wait|download`, IPC-запрос к GUI) и shell-помощника `~/crystal-core-chat/cc-chat` — `ai`. Кнопка «Промпт для ИИ» копирует инструкцию для агента. Режим «Этот компьютер» (`hub_host_id: "local"`) читает `~/crystal-core-chat` локально, без SSH. Настройки — `chat.json` в каталоге конфигурации.
 * **Мониторинг доступности:** фоновый TCP-пинг порта SSH раз в 45 сек (до 10 параллельных горутин) с отображением RTT в мс.
 * **Синхронизация с `~/.ssh/config`:** атомарный экспорт в изолированный блок `# BEGIN CRYSTAL-CORE SSH MANAGER ... # END CRYSTAL-CORE SSH MANAGER`.
 

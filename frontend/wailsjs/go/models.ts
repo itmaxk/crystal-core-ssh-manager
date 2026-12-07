@@ -197,6 +197,7 @@ export namespace app {
 	}
 	export class ChatState {
 	    configured: boolean;
+	    local: boolean;
 	    hub_host_id: string;
 	    hub_name: string;
 	    hub_address: string;
@@ -212,6 +213,7 @@ export namespace app {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.configured = source["configured"];
+	        this.local = source["local"];
 	        this.hub_host_id = source["hub_host_id"];
 	        this.hub_name = source["hub_name"];
 	        this.hub_address = source["hub_address"];
@@ -377,6 +379,20 @@ export namespace app {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.label = source["label"];
 	        this.seconds = source["seconds"];
+	    }
+	}
+	export class VaultInfo {
+	    key_source: string;
+	    key_file: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VaultInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key_source = source["key_source"];
+	        this.key_file = source["key_file"];
 	    }
 	}
 

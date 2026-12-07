@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,6 +36,8 @@ type App struct {
 	cancelBg  context.CancelFunc
 	store     *db.Store
 	vault     *crypto.Vault
+	keySource crypto.KeySource
+	keyFile   string
 	tunnels   *sshsvc.TunnelManager
 	monitor   *sshsvc.ReachabilityMonitor
 	ipcServer *ipc.Server
@@ -84,6 +88,7 @@ func (a *App) Startup(ctx context.Context) {
 	bgCtx, cancel := context.WithCancel(context.Background())
 	a.bgCtx = bgCtx
 	a.cancelBg = cancel
+	go a.exitOnTerm(bgCtx)
 
 	fail := func(format string, args ...any) {
 		a.initErr = fmt.Errorf(format, args...)
@@ -96,17 +101,29 @@ func (a *App) Startup(ctx context.Context) {
 		return
 	}
 
-	vault, err := crypto.NewVault()
-	if err != nil {
-		fail("init vault (system keyring): %v", err)
-		return
-	}
-
 	store, err := db.Open(dbPath)
 	if err != nil {
 		fail("open sqlite: %v", err)
 		return
 	}
+	hasSecrets, err := store.HasSecrets(ctx)
+	if err != nil {
+		_ = store.Close()
+		fail("open sqlite: %v", err)
+		return
+	}
+	keyFile := filepath.Join(filepath.Dir(dbPath), crypto.MasterKeyFileName)
+	vault, keySource, err := crypto.OpenVault(keyFile, !hasSecrets)
+	if err != nil {
+		_ = store.Close()
+		fail("init vault (system keyring): %v", err)
+		return
+	}
+	if keySource == crypto.KeySourceFile {
+		runtime.LogWarningf(ctx, "master key is stored in %s: system keyring is unavailable", keyFile)
+	}
+	a.keySource = keySource
+	a.keyFile = keyFile
 	a.store = store
 	a.vault = vault
 	a.geo = geo.New()
@@ -166,6 +183,8 @@ func (a *App) DomReady(ctx context.Context) {
 			Title:   "Crystal-Core SSH Manager",
 			Message: "Не удалось запустить приложение:\n\n" + a.initErr.Error(),
 		})
+		// Без quitting BeforeClose спрятал бы окно в трей и процесс остался бы висеть.
+		a.quitting.Store(true)
 		runtime.Quit(ctx)
 		return
 	}
@@ -274,6 +293,19 @@ func (a *App) ExitApp() {
 	a.quitting.Store(true)
 	_ = a.clearSecret(0)
 	runtime.Quit(a.ctx)
+}
+
+// exitOnTerm: SIGTERM (выход из сеанса, kill, systemd) завершает приложение
+// полностью, а не прячет окно в трей с вопросом пользователю.
+func (a *App) exitOnTerm(ctx context.Context) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGTERM)
+	defer signal.Stop(ch)
+	select {
+	case <-ch:
+		a.ExitApp()
+	case <-ctx.Done():
+	}
 }
 
 func (a *App) Shutdown(ctx context.Context) {

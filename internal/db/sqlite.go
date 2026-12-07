@@ -83,6 +83,16 @@ func (s *Store) Close() error {
 	return s.DB.Close()
 }
 
+// HasSecrets сообщает, есть ли в базе данные, зашифрованные мастер-ключом:
+// приватные ключи и сохранённые пароли RDP.
+func (s *Store) HasSecrets(ctx context.Context) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM ssh_keys) +
+		(SELECT COUNT(*) FROM tunnels WHERE rdp_password_enc IS NOT NULL)`).Scan(&n)
+	return n > 0, err
+}
+
 // secureDBFiles выставляет 0600 на vault.db и его WAL/SHM-файлы.
 // Ошибки игнорируются: на Windows chmod ограничен, а отсутствие WAL/SHM —
 // нормальная ситуация.

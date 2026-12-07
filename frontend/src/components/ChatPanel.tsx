@@ -3,7 +3,7 @@ import {
   Bot, Check, Download, FileText, MessagesSquare, Paperclip, SendHorizontal, Settings2, Unplug, UserRound, X,
 } from 'lucide-react';
 import { Host } from '../types/ssh';
-import { ChatMessage, ChatState, ChatTransfer } from '../types/chat';
+import { CHAT_LOCAL_HUB, ChatMessage, ChatState, ChatTransfer } from '../types/chat';
 import { isOwnMessage, useChatStore } from '../store/useChatStore';
 
 interface Props {
@@ -13,7 +13,7 @@ interface Props {
 }
 
 const CARD = 'rounded-xl border border-black/10 bg-white/65 backdrop-blur-md dark:border-white/10 dark:bg-neutral-900/60';
-const INPUT = 'w-full rounded-lg border border-black/10 bg-white/70 px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 dark:border-white/10 dark:bg-neutral-950/50';
+const INPUT = 'w-full rounded-lg border border-black/10 bg-white/70 px-2.5 py-1.5 text-xs text-neutral-900 outline-none dark:text-neutral-100 focus:border-blue-500 dark:border-white/10 dark:bg-neutral-950/50';
 const PRIMARY_BTN = 'rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50';
 const GHOST_BTN = 'rounded-lg border border-black/10 px-3 py-1.5 text-xs font-medium hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/10';
 
@@ -68,7 +68,7 @@ export const ChatPanel: React.FC<Props> = ({ hosts, dropActive }) => {
           <p className="mb-4 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
             Чат хранится в папке <code className="font-mono">~/crystal-core-chat</code> на выбранном сервере. Чтобы подключить
             вторую машину, добавьте в Crystal-Core на ней тот же сервер с тем же пользователем и выберите его здесь.
-            Открывать порты не нужно.
+            Открывать порты не нужно. Если Crystal-Core запущен на самом сервере, выберите «Этот компьютер».
           </p>
           <ChatSettingsForm hosts={hosts} state={state} submitLabel="Подключить чат" />
         </div>
@@ -134,14 +134,12 @@ function ChatSettingsForm({ hosts, state, submitLabel, onDone, allowDisable }: {
 }) {
   const { configure, disable } = useChatStore();
   const keyHosts = useMemo(() => hosts.filter((h) => h.key_id && !h.jump_host_id), [hosts]);
-  const [hubId, setHubId] = useState(state.hub_host_id || keyHosts[0]?.id || '');
+  const [hubId, setHubId] = useState(state.hub_host_id || keyHosts[0]?.id || CHAT_LOCAL_HUB);
   const [name, setName] = useState(state.display_name);
   const [busy, setBusy] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
 
-  useEffect(() => {
-    if (!hubId && keyHosts.length > 0) setHubId(keyHosts[0].id);
-  }, [keyHosts, hubId]);
+  const local = hubId === CHAT_LOCAL_HUB;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,14 +150,6 @@ function ChatSettingsForm({ hosts, state, submitLabel, onDone, allowDisable }: {
     if (ok) onDone?.();
   };
 
-  if (keyHosts.length === 0) {
-    return (
-      <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-        Нет серверов с SSH-ключом. Добавьте сервер и назначьте ему ключ: через этот ключ приложение будет заходить в чат.
-      </p>
-    );
-  }
-
   return (
     <form onSubmit={submit} className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -169,6 +159,7 @@ function ChatSettingsForm({ hosts, state, submitLabel, onDone, allowDisable }: {
             {keyHosts.map((h) => (
               <option key={h.id} value={h.id}>{h.name} · {h.username}@{h.hostname}</option>
             ))}
+            <option value={CHAT_LOCAL_HUB}>Этот компьютер</option>
           </select>
         </label>
         <label className="block text-[11px] font-medium text-neutral-500">
@@ -176,6 +167,16 @@ function ChatSettingsForm({ hosts, state, submitLabel, onDone, allowDisable }: {
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="Например, Макс" className={`mt-1 ${INPUT}`} />
         </label>
       </div>
+      {local ? (
+        <p className="rounded-lg bg-blue-600/10 px-3 py-2 text-[11px] leading-relaxed text-blue-800 dark:text-blue-300">
+          Чат будет храниться в <code className="font-mono">~/crystal-core-chat</code> на этой машине, без SSH. Другие машины
+          добавляют её как сервер и заходят тем же пользователем, под которым запущен Crystal-Core.
+        </p>
+      ) : keyHosts.length === 0 && (
+        <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+          Нет серверов с SSH-ключом. Добавьте сервер и назначьте ему ключ: через этот ключ приложение будет заходить в чат.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" disabled={busy || !hubId} className={PRIMARY_BTN}>{busy ? 'Подключение…' : submitLabel}</button>
         {allowDisable && (

@@ -60,6 +60,8 @@ export function GetHostStatuses():Promise<Record<string, ssh.PingResult>>;
 
 export function GetTunnelStatuses():Promise<Array<ssh.TunnelStatus>>;
 
+export function GetVaultInfo():Promise<app.VaultInfo>;
+
 export function GrantAgentAccess(arg1:app.AgentGrantInput):Promise<app.AgentGrant>;
 
 export function HideToTray():Promise<void>;

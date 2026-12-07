@@ -112,10 +112,11 @@ launch_app() {
     echo "или выполните в терминале рабочего стола: $bin &"
     return 1
   fi
-  vars=$(tr '\0' '\n' <"/proc/$pid/environ" | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_SESSION_TYPE|XDG_CURRENT_DESKTOP)=')
+  vars=$(tr '\0' '\n' <"/proc/$pid/environ" | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_SESSION_TYPE|XDG_CURRENT_DESKTOP|SSH_AUTH_SOCK)=')
   # Окружение — ровно как у рабочего стола: если в нём нет XDG_RUNTIME_DIR,
-  # значение SSH-сессии увело бы сокет single-instance в другой каталог.
-  unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
+  # значение SSH-сессии увело бы сокет single-instance в другой каталог, а
+  # SSH_AUTH_SOCK этой вкладки умер бы вместе с ней (нужен ssh-agent стола).
+  unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP SSH_AUTH_SOCK
   set -f
   old_ifs=$IFS
   IFS='
