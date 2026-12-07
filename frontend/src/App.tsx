@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeftRight, Clock, Columns2, KeyRound, Minus, Plus, RefreshCw, Server, Settings, Square, Tags, Terminal, X,
+  ArrowLeftRight, Clock, Columns2, KeyRound, MessagesSquare, Minus, Plus, RefreshCw, Server, Settings, Square, Tags, Terminal, X,
 } from 'lucide-react';
 import {
   EventsOn, OnFileDrop, OnFileDropOff, WindowMinimise, WindowToggleMaximise,
@@ -20,6 +20,8 @@ import { GroupManager } from './components/GroupManager';
 import { CountryPicker } from './components/CountryPicker';
 import { BackupPanel } from './components/BackupPanel';
 import { AgentAccessPanel } from './components/AgentAccessPanel';
+import { ChatPanel } from './components/ChatPanel';
+import { selectUnread, useChatStore } from './store/useChatStore';
 import { AboutCard, SidebarPromo } from './components/CrystalCorePromo';
 import { CloseToTrayDialog, isCloseHintHidden, setCloseHintHidden } from './components/CloseToTrayDialog';
 import { SecretClipStatus } from './components/SecretCopy';
@@ -29,13 +31,18 @@ import { VPS_SETUP_SCRIPT, VpsSetupDialog } from './components/VpsSetupDialog';
 import { HostDraft, ParsedTarget } from './types/ssh';
 import { useEscape } from './hooks/useEscape';
 
-type Section = 'hosts' | 'temporary' | 'tunnels' | 'keys' | 'settings';
+type Section = 'hosts' | 'temporary' | 'chat' | 'tunnels' | 'keys' | 'settings';
 
 const DRAG_STYLE = { '--wails-draggable': 'drag' } as React.CSSProperties;
 const NO_DRAG_STYLE = { '--wails-draggable': 'no-drag' } as React.CSSProperties;
 
 function hostIdAt(target: EventTarget | null) {
   return target instanceof Element ? target.closest<HTMLElement>('[data-host-id]')?.dataset.hostId : undefined;
+}
+
+/** Точка сброса внутри открытого чата: файлы уходят в чат, а не на сервер. */
+function isChatDrop(target: EventTarget | null) {
+  return target instanceof Element && target.closest('[data-chat-drop]') !== null;
 }
 
 // WebKitGTK может представить файлы из файлового менеджера как список URI без типа Files.
@@ -57,6 +64,8 @@ export function App() {
   const [activeSection, setActiveSection] = useState<Section>('hosts');
   const [dragTarget, setDragTarget] = useState<EventTarget | null>(null);
   const dropHostId = hostIdAt(dragTarget);
+  const chatDropActive = isChatDrop(dragTarget);
+  const chatUnread = useChatStore(selectUnread);
   const [tunnelHostFilter, setTunnelHostFilter] = useState('');
   const [bootstrapOpen, setBootstrapOpen] = useState(false);
   const [bootstrapTarget, setBootstrapTarget] = useState<ParsedTarget | null>(null);
@@ -97,12 +106,26 @@ export function App() {
     const offUpd = EventsOn('update:progress', (p: any) => useUpdateStore.getState().onProgress(p.done, p.total));
     TrayAvailable().then(setTrayAvailable).catch(() => setTrayAvailable(false));
 
+    useChatStore.getState().load();
+    const offChatMsgs = EventsOn('chat:messages', (msgs: any) => useChatStore.getState().onMessages(msgs ?? []));
+    const offChatStatus = EventsOn('chat:status', (st: any) => useChatStore.getState().onStatus(st));
+    const offChatProgress = EventsOn('chat:progress', (p: any) => useChatStore.getState().onProgress(p));
+    // Окно вернулось из трея с открытым чатом — пришедшее за это время прочитано.
+    const onVisibility = () => {
+      const c = useChatStore.getState();
+      if (document.visibilityState === 'visible' && c.visible) c.markRead();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     // Пути берём только из нативного события Wails; цель — карточка в точке сброса.
     OnFileDrop((x, y, paths) => {
       setDragTarget(null);
-      const hostId = hostIdAt(document.elementFromPoint(x, y));
+      const target = document.elementFromPoint(x, y);
       const files = paths.filter(Boolean);
-      if (hostId && files.length > 0) uploadFiles(hostId, files);
+      if (files.length === 0) return;
+      if (isChatDrop(target)) { useChatStore.getState().sendFiles(files); return; }
+      const hostId = hostIdAt(target);
+      if (hostId) uploadFiles(hostId, files);
     }, false);
 
     const handleKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') clearSelection(); };
@@ -110,10 +133,16 @@ export function App() {
 
     return () => {
       offPing(); offSession(); offTunnel(); offSftp(); offAgent(); offClose(); offClip(); offUpd(); offGeo();
+      offChatMsgs(); offChatStatus(); offChatProgress();
+      document.removeEventListener('visibilitychange', onVisibility);
       OnFileDropOff();
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    useChatStore.getState().setVisible(activeSection === 'chat');
+  }, [activeSection]);
 
   // Фоновая проверка обновлений: при запуске и раз в 6 часов (окно в трее живёт долго).
   useEffect(() => {
@@ -231,6 +260,7 @@ export function App() {
           <nav className="space-y-1 text-xs font-medium">
             <SidebarItem icon={<Server className="h-4 w-4" />} label="Все серверы" active={activeSection === 'hosts'} count={hosts.filter((h) => !h.is_temporary).length} onClick={() => setActiveSection('hosts')} />
             <SidebarItem icon={<Clock className="h-4 w-4" />} label="Временные" active={activeSection === 'temporary'} count={hosts.filter((h) => h.is_temporary).length} onClick={() => setActiveSection('temporary')} />
+            <SidebarItem icon={<MessagesSquare className="h-4 w-4" />} label="Чат" active={activeSection === 'chat'} count={chatUnread} highlight onClick={() => setActiveSection('chat')} />
             <div className="my-2 border-t border-black/10 dark:border-white/10" />
             <SidebarItem icon={<ArrowLeftRight className="h-4 w-4" />} label="Туннели" active={activeSection === 'tunnels'} count={tunnelsCount} onClick={() => { setTunnelHostFilter(''); setActiveSection('tunnels'); }} />
             <SidebarItem icon={<KeyRound className="h-4 w-4" />} label="Ключи" active={activeSection === 'keys'} count={keys.length} onClick={() => setActiveSection('keys')} />
@@ -244,6 +274,8 @@ export function App() {
 
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {activeSection === 'keys' && <KeyVault keys={keys} onRefresh={loadInitial} />}
+
+          {activeSection === 'chat' && <ChatPanel hosts={hosts} dropActive={chatDropActive} />}
 
           {activeSection === 'tunnels' && (
             <TunnelManager
@@ -515,9 +547,11 @@ export function App() {
 }
 
 function SidebarItem({
-  icon, label, active, count, onClick,
+  icon, label, active, count, highlight, onClick,
 }: {
-  icon: React.ReactNode; label: string; active?: boolean; count?: number; onClick?: () => void;
+  icon: React.ReactNode; label: string; active?: boolean; count?: number;
+  /** Счётчик — непрочитанные: выделяем цветом и ограничиваем 99+. */
+  highlight?: boolean; onClick?: () => void;
 }) {
   return (
     <button
@@ -529,7 +563,9 @@ function SidebarItem({
     >
       <span className="flex items-center gap-2">{icon}{label}</span>
       {count !== undefined && count > 0 && (
-        <span className="rounded bg-black/5 px-1.5 py-0.5 text-[10px] dark:bg-white/10">{count}</span>
+        highlight
+          ? <span aria-label={`Непрочитанных: ${count}`} className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">{count > 99 ? '99+' : count}</span>
+          : <span className="rounded bg-black/5 px-1.5 py-0.5 text-[10px] dark:bg-white/10">{count}</span>
       )}
     </button>
   );

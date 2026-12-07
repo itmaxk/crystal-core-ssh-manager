@@ -71,6 +71,13 @@ func main() {
 		os.Exit(cli.Run(*connectHostID, *sessionID, *runScript))
 	}
 
+	// РЕЖИМ 1б: чат для ИИ-агентов (--chat read|send|...) — запрос к запущенному GUI.
+	for _, arg := range os.Args[1:] {
+		if cli.IsChatFlag(arg) {
+			os.Exit(cli.RunChat(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+		}
+	}
+
 	// РЕЖИМ 2: GUI-приложение (Single-Instance через IPC)
 	if hasFlag("after-update") {
 		waitPreviousInstance(20 * time.Second)

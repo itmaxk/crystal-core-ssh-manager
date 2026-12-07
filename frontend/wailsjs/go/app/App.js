@@ -26,6 +26,10 @@ export function ClearSecretClipboard() {
   return window['go']['app']['App']['ClearSecretClipboard']();
 }
 
+export function ConfigureChat(arg1) {
+  return window['go']['app']['App']['ConfigureChat'](arg1);
+}
+
 export function ConnectHosts(arg1, arg2) {
   return window['go']['app']['App']['ConnectHosts'](arg1, arg2);
 }
@@ -54,8 +58,16 @@ export function DeleteTunnel(arg1) {
   return window['go']['app']['App']['DeleteTunnel'](arg1);
 }
 
+export function DisableChat() {
+  return window['go']['app']['App']['DisableChat']();
+}
+
 export function DiscoverServices(arg1) {
   return window['go']['app']['App']['DiscoverServices'](arg1);
+}
+
+export function DownloadChatFile(arg1) {
+  return window['go']['app']['App']['DownloadChatFile'](arg1);
 }
 
 export function DownloadUpdate() {
@@ -80,6 +92,14 @@ export function GetAgentAccess() {
 
 export function GetAppVersion() {
   return window['go']['app']['App']['GetAppVersion']();
+}
+
+export function GetChatAgentPrompt() {
+  return window['go']['app']['App']['GetChatAgentPrompt']();
+}
+
+export function GetChatState() {
+  return window['go']['app']['App']['GetChatState']();
 }
 
 export function GetHostStatuses() {
@@ -114,6 +134,10 @@ export function ListAllTunnels() {
   return window['go']['app']['App']['ListAllTunnels']();
 }
 
+export function ListChatMessages() {
+  return window['go']['app']['App']['ListChatMessages']();
+}
+
 export function ListGroups() {
   return window['go']['app']['App']['ListGroups']();
 }
@@ -138,8 +162,16 @@ export function LookupCountry(arg1) {
   return window['go']['app']['App']['LookupCountry'](arg1);
 }
 
+export function MarkChatRead(arg1) {
+  return window['go']['app']['App']['MarkChatRead'](arg1);
+}
+
 export function OpenRDP(arg1) {
   return window['go']['app']['App']['OpenRDP'](arg1);
+}
+
+export function PickAndSendChatFiles() {
+  return window['go']['app']['App']['PickAndSendChatFiles']();
 }
 
 export function PickBackupFile() {
@@ -188,6 +220,14 @@ export function SaveRDPCredentials(arg1) {
 
 export function SaveTunnel(arg1) {
   return window['go']['app']['App']['SaveTunnel'](arg1);
+}
+
+export function SendChatFiles(arg1) {
+  return window['go']['app']['App']['SendChatFiles'](arg1);
+}
+
+export function SendChatMessage(arg1) {
+  return window['go']['app']['App']['SendChatMessage'](arg1);
 }
 
 export function SetDefaultKey(arg1) {

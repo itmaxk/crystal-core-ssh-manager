@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"ssh-launcher/internal/chat"
 	"ssh-launcher/internal/cli"
 	"ssh-launcher/internal/crypto"
 	"ssh-launcher/internal/db"
@@ -29,6 +30,7 @@ import (
 
 type App struct {
 	ctx       context.Context
+	bgCtx     context.Context
 	cancelBg  context.CancelFunc
 	store     *db.Store
 	vault     *crypto.Vault
@@ -57,6 +59,11 @@ type App struct {
 
 	agentAccessMu sync.Mutex
 
+	chatMu  sync.Mutex
+	chatCfg chatConfig
+	chatHub *chat.Hub
+	chatErr string // ошибка последнего запуска чата (ключ, jump-хост)
+
 	geo *geo.Resolver
 }
 
@@ -75,6 +82,7 @@ func (a *App) Startup(ctx context.Context) {
 	a.clipboard = newPlatformClipboard(ctx)
 	go a.cleanupUpdates()
 	bgCtx, cancel := context.WithCancel(context.Background())
+	a.bgCtx = bgCtx
 	a.cancelBg = cancel
 
 	fail := func(format string, args ...any) {
@@ -148,6 +156,7 @@ func (a *App) Startup(ctx context.Context) {
 	startGlobalHotkey(bgCtx, a.showAndFocusOmnibar)
 	a.startTray()
 	go a.startAutoTunnels()
+	go a.initChat()
 }
 
 func (a *App) DomReady(ctx context.Context) {
@@ -273,6 +282,7 @@ func (a *App) Shutdown(ctx context.Context) {
 	if a.tunnels != nil {
 		a.tunnels.StopAll()
 	}
+	a.stopChat()
 	a.uiReady.Store(false)
 	// Не оставляем ключи в ssh-agent после выхода: любой процесс пользователя
 	// иначе сможет пользоваться ими бесконечно.
@@ -289,9 +299,16 @@ func (a *App) Shutdown(ctx context.Context) {
 	}
 }
 
-func (a *App) handleIPCMessage(msg ipc.Message) {
+func (a *App) handleIPCMessage(msg ipc.Message) *ipc.Reply {
+	switch msg.Type {
+	case ipc.MsgChatSend, ipc.MsgChatSendFile, ipc.MsgChatRead, ipc.MsgChatWait, ipc.MsgChatDownload:
+		if a.ready() != nil {
+			return &ipc.Reply{Error: "Crystal-Core ещё не запустился"}
+		}
+		return a.handleChatIPC(msg)
+	}
 	if msg.Type != ipc.MsgFocusOmnibar && msg.SessionID == "" {
-		return
+		return nil
 	}
 	switch msg.Type {
 	case ipc.MsgFocusOmnibar:
@@ -308,6 +325,7 @@ func (a *App) handleIPCMessage(msg ipc.Message) {
 		a.sessionsMu.Unlock()
 		runtime.EventsEmit(a.ctx, "session:update", msg)
 	}
+	return nil
 }
 
 // --- Hosts ---
@@ -403,6 +421,7 @@ func (a *App) saveHost(h db.Host, updateCountry bool) (*db.Host, error) {
 	a.RefreshHostsStatus()
 	if prev != nil && connectionChanged(prev, &h) {
 		a.restartHostTunnels(h.ID)
+		go a.restartChatIfHub(h.ID)
 	}
 	return a.store.Hosts.GetByID(a.ctx, h.ID)
 }
@@ -453,7 +472,11 @@ func (a *App) DeleteHost(hostID string) error {
 			a.StopTunnel(t.ID)
 		}
 	}
-	return a.store.Hosts.Delete(a.ctx, hostID)
+	if err := a.store.Hosts.Delete(a.ctx, hostID); err != nil {
+		return err
+	}
+	a.disableChatIfHub(hostID)
+	return nil
 }
 
 func (a *App) RefreshHostsStatus() {

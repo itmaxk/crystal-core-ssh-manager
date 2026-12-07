@@ -181,6 +181,64 @@ export namespace app {
 	        this.key_id = source["key_id"];
 	    }
 	}
+	export class ChatConfigInput {
+	    hub_host_id: string;
+	    display_name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChatConfigInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hub_host_id = source["hub_host_id"];
+	        this.display_name = source["display_name"];
+	    }
+	}
+	export class ChatState {
+	    configured: boolean;
+	    hub_host_id: string;
+	    hub_name: string;
+	    hub_address: string;
+	    display_name: string;
+	    machine: string;
+	    last_read_id: string;
+	    status: chat.Status;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChatState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.configured = source["configured"];
+	        this.hub_host_id = source["hub_host_id"];
+	        this.hub_name = source["hub_name"];
+	        this.hub_address = source["hub_address"];
+	        this.display_name = source["display_name"];
+	        this.machine = source["machine"];
+	        this.last_read_id = source["last_read_id"];
+	        this.status = this.convertValues(source["status"], chat.Status);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class DiscoveredService {
 	    port: number;
 	    name: string;
@@ -319,6 +377,51 @@ export namespace app {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.label = source["label"];
 	        this.seconds = source["seconds"];
+	    }
+	}
+
+}
+
+export namespace chat {
+	
+	export class Message {
+	    id: string;
+	    from: string;
+	    kind: string;
+	    machine: string;
+	    time: string;
+	    text: string;
+	    file?: string;
+	    size?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Message(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.from = source["from"];
+	        this.kind = source["kind"];
+	        this.machine = source["machine"];
+	        this.time = source["time"];
+	        this.text = source["text"];
+	        this.file = source["file"];
+	        this.size = source["size"];
+	    }
+	}
+	export class Status {
+	    state: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Status(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.error = source["error"];
 	    }
 	}
 

@@ -87,53 +87,15 @@ func agentConfigDir() (string, error) {
 }
 
 func loadAgentAccess() (*agentAccessFile, error) {
-	path, err := agentConfigDir()
-	if err != nil {
-		return nil, err
-	}
-	raw, err := os.ReadFile(filepath.Join(path, agentAccessFileName))
-	if errors.Is(err, os.ErrNotExist) {
-		return &agentAccessFile{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var cfg agentAccessFile
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	if _, err := readConfigJSON(agentAccessFileName, &cfg); err != nil {
 		return nil, fmt.Errorf("parse agent access config: %w", err)
 	}
 	return &cfg, nil
 }
 
 func saveAgentAccess(cfg *agentAccessFile) error {
-	path, err := agentAccessConfigPath()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-func agentAccessConfigPath() (string, error) {
-	dir, err := agentConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, agentAccessFileName), nil
+	return writeConfigJSON(agentAccessFileName, cfg)
 }
 
 // mergeAgentSetupFile переносит результат root-скрипта в основной конфиг.

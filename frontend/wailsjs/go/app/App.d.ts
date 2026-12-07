@@ -4,6 +4,7 @@ import {app} from '../models';
 import {db} from '../models';
 import {update} from '../models';
 import {ssh} from '../models';
+import {chat} from '../models';
 
 export function AddKey(arg1:app.AddKeyInput):Promise<db.SSHKey>;
 
@@ -16,6 +17,8 @@ export function CancelUpdateDownload():Promise<void>;
 export function CheckForUpdate():Promise<update.Info>;
 
 export function ClearSecretClipboard():Promise<void>;
+
+export function ConfigureChat(arg1:app.ChatConfigInput):Promise<app.ChatState>;
 
 export function ConnectHosts(arg1:Array<string>,arg2:string):Promise<void>;
 
@@ -31,7 +34,11 @@ export function DeleteKey(arg1:string):Promise<void>;
 
 export function DeleteTunnel(arg1:string):Promise<void>;
 
+export function DisableChat():Promise<void>;
+
 export function DiscoverServices(arg1:string):Promise<app.DiscoveryResult>;
+
+export function DownloadChatFile(arg1:string):Promise<string>;
 
 export function DownloadUpdate():Promise<void>;
 
@@ -44,6 +51,10 @@ export function GenerateKey(arg1:string,arg2:string,arg3:boolean):Promise<db.SSH
 export function GetAgentAccess():Promise<app.AgentAccessState>;
 
 export function GetAppVersion():Promise<string>;
+
+export function GetChatAgentPrompt():Promise<string>;
+
+export function GetChatState():Promise<app.ChatState>;
 
 export function GetHostStatuses():Promise<Record<string, ssh.PingResult>>;
 
@@ -61,6 +72,8 @@ export function InstallUpdate():Promise<void>;
 
 export function ListAllTunnels():Promise<Array<db.Tunnel>>;
 
+export function ListChatMessages():Promise<Array<chat.Message>>;
+
 export function ListGroups():Promise<Array<db.HostGroup>>;
 
 export function ListHosts():Promise<Array<db.Host>>;
@@ -73,7 +86,11 @@ export function LockKeys():Promise<number>;
 
 export function LookupCountry(arg1:string):Promise<string>;
 
+export function MarkChatRead(arg1:string):Promise<void>;
+
 export function OpenRDP(arg1:string):Promise<void>;
+
+export function PickAndSendChatFiles():Promise<void>;
 
 export function PickBackupFile():Promise<string>;
 
@@ -98,6 +115,10 @@ export function SaveHostWithCountry(arg1:db.Host):Promise<db.Host>;
 export function SaveRDPCredentials(arg1:app.RDPCredentialsInput):Promise<void>;
 
 export function SaveTunnel(arg1:db.Tunnel):Promise<db.Tunnel>;
+
+export function SendChatFiles(arg1:Array<string>):Promise<void>;
+
+export function SendChatMessage(arg1:string):Promise<chat.Message>;
 
 export function SetDefaultKey(arg1:string):Promise<void>;
 
