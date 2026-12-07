@@ -28,6 +28,7 @@ import { SecretClipStatus } from './components/SecretCopy';
 import { SidebarUpdateBadge, UpdateCard } from './components/Updater';
 import { useUpdateStore } from './store/useUpdateStore';
 import { VPS_SETUP_SCRIPT, VpsSetupDialog } from './components/VpsSetupDialog';
+import { AppInstallDialog } from './components/AppInstallDialog';
 import { HostDraft, ParsedTarget } from './types/ssh';
 import { useEscape } from './hooks/useEscape';
 
@@ -79,6 +80,8 @@ export function App() {
   const [vpsSetupHostId, setVpsSetupHostId] = useState<string | null>(null);
   const updateAvailable = useUpdateStore((s) => Boolean(s.info?.available));
   const vpsSetupHost = vpsSetupHostId ? hosts.find((h) => h.id === vpsSetupHostId) : undefined;
+  const [appInstallHostId, setAppInstallHostId] = useState<string | null>(null);
+  const appInstallHost = appInstallHostId ? hosts.find((h) => h.id === appInstallHostId) : undefined;
   const [trayAvailable, setTrayAvailable] = useState(false);
   const [closeHintHidden, setCloseHintHiddenState] = useState(isCloseHintHidden);
 
@@ -410,6 +413,7 @@ export function App() {
                     onOpenTunnels={(id) => { setTunnelHostFilter(id); setActiveSection('tunnels'); }}
                     onEdit={() => setHostDraft(hostToDraft(host))}
                     onVpsSetup={setVpsSetupHostId}
+                    onAppInstall={setAppInstallHostId}
                     onOpenRDP={openRDP}
                     onPickCountry={setCountryHostId}
                     onDelete={deleteHost}
@@ -501,6 +505,14 @@ export function App() {
           host={vpsSetupHost}
           onCancel={() => setVpsSetupHostId(null)}
           onRun={() => runHostScript(vpsSetupHost.id, VPS_SETUP_SCRIPT)}
+        />
+      )}
+
+      {appInstallHost && (
+        <AppInstallDialog
+          host={appInstallHost}
+          onCancel={() => setAppInstallHostId(null)}
+          onRunScript={(script) => runHostScript(appInstallHost.id, script)}
         />
       )}
 

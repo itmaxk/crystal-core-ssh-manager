@@ -254,3 +254,19 @@ func TestInstallRollsBackOnFailure(t *testing.T) {
 		t.Fatalf("cli changed: %q", b)
 	}
 }
+
+func TestAssetName(t *testing.T) {
+	cases := map[[2]string]string{
+		{"windows", "amd64"}: "crystal-core-ssh-manager-windows-amd64.zip",
+		{"linux", "amd64"}:   "crystal-core-ssh-manager-linux-amd64.tar.gz",
+		{"linux", "arm64"}:   "crystal-core-ssh-manager-linux-arm64.tar.gz",
+		{"windows", "arm64"}: "",
+		{"darwin", "arm64"}:  "",
+		{"linux", "386"}:     "",
+	}
+	for in, want := range cases {
+		if got := AssetName(in[0], in[1]); got != want {
+			t.Errorf("AssetName(%s, %s) = %q, want %q", in[0], in[1], got, want)
+		}
+	}
+}

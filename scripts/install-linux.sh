@@ -11,7 +11,8 @@
 #   --binary <path>   установить указанный бинарник вместо build/bin/...
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 APP_ID="crystal-core-ssh-manager"
 DESKTOP_ID="${APP_ID}.desktop"
 BIN_DIR="$HOME/.local/bin"
@@ -69,7 +70,14 @@ fi
 log "Установка бинарника: $BIN"
 install -Dm755 "$SOURCE_BIN" "$BIN"
 
-install -Dm644 "$ROOT/build/appicon.png" "${ICON_DIR}/${APP_ID}.png"
+# В архиве релиза иконка лежит рядом со скриптом, в репозитории — в build/.
+ICON_SRC="${SCRIPT_DIR}/appicon.png"
+[ -f "$ICON_SRC" ] || ICON_SRC="$ROOT/build/appicon.png"
+if [ -f "$ICON_SRC" ]; then
+	install -Dm644 "$ICON_SRC" "${ICON_DIR}/${APP_ID}.png"
+else
+	warn "иконка не найдена — ярлык будет без значка"
+fi
 
 # --- 2. Ярлык в меню ---------------------------------------------------------
 

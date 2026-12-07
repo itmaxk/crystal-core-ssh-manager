@@ -30,7 +30,7 @@ export const VpsSetupDialog: React.FC<VpsSetupDialogProps> = ({ host, onCancel, 
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-      <div role="dialog" aria-modal="true" aria-labelledby="vps-setup-title" className="w-full max-w-[520px] overflow-hidden rounded-2xl border border-black/10 bg-white/95 shadow-2xl dark:border-white/10 dark:bg-neutral-900/95">
+      <div role="dialog" aria-modal="true" aria-labelledby="vps-setup-title" className="w-full max-w-[520px] overflow-hidden rounded-2xl border border-black/10 bg-white/95 shadow-2xl text-neutral-900 dark:text-neutral-100 dark:border-white/10 dark:bg-neutral-900/95">
         <div className="flex items-center justify-between border-b border-black/10 px-5 py-3.5 dark:border-white/10">
           <h2 id="vps-setup-title" className="flex min-w-0 items-center gap-2 text-sm font-semibold">
             <Rocket className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />

@@ -88,14 +88,11 @@ func New(currentVersion string) *Updater {
 
 // AssetName — имя архива релиза для платформы ("" — сборки нет).
 func AssetName(goos, goarch string) string {
-	if goarch != "amd64" {
-		return ""
-	}
-	switch goos {
-	case "windows":
+	switch {
+	case goos == "windows" && goarch == "amd64":
 		return "crystal-core-ssh-manager-windows-amd64.zip"
-	case "linux":
-		return "crystal-core-ssh-manager-linux-amd64.tar.gz"
+	case goos == "linux" && (goarch == "amd64" || goarch == "arm64"):
+		return "crystal-core-ssh-manager-linux-" + goarch + ".tar.gz"
 	}
 	return ""
 }

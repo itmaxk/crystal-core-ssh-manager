@@ -32,6 +32,10 @@ jobs:
             artifact_name: crystal-core-ssh-manager-linux-amd64
             # В Ubuntu 24.04 есть только WebKitGTK 4.1.
             build_tags: webkit2_41
+          - os: ubuntu-24.04-arm
+            platform: linux/arm64
+            artifact_name: crystal-core-ssh-manager-linux-arm64
+            build_tags: webkit2_41
 
     runs-on: ${{ matrix.os }}
     defaults:
@@ -86,7 +90,11 @@ jobs:
             macOS)
               ditto -c -k --keepParent build/bin/crystal-core-ssh-manager.app "dist/${{ matrix.artifact_name }}.zip" ;;
             Linux)
-              tar -czf "dist/${{ matrix.artifact_name }}.tar.gz" -C build/bin CrystalCoreSSHManager ;;
+              # Установщик и иконка нужны кнопке «Crystal-Core на сервер»; апдейтер берёт только бинарник.
+              tar -czf "dist/${{ matrix.artifact_name }}.tar.gz" \
+                -C "$PWD/build/bin" CrystalCoreSSHManager \
+                -C "$PWD/scripts" install-linux.sh \
+                -C "$PWD/build" appicon.png ;;
           esac
           ls -la dist
 
