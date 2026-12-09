@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight, Clock, Columns2, KeyRound, MessagesSquare, Minus, Plus, RefreshCw, Server, Settings, Square, Tags, Terminal, X,
 } from 'lucide-react';
@@ -63,6 +63,20 @@ export function App() {
   } = useSSHStore();
 
   const [activeSection, setActiveSection] = useState<Section>('hosts');
+  // Настройки всегда открываются с начала, где карточка «Обновления»:
+  // счётчик меняется при каждом открытии, даже если раздел уже активен.
+  const [settingsOpenCount, setSettingsOpenCount] = useState(0);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const openSettings = useCallback(() => {
+    setActiveSection('settings');
+    setSettingsOpenCount((n) => n + 1);
+  }, []);
+  useLayoutEffect(() => {
+    if (activeSection !== 'settings') return;
+    settingsRef.current?.scrollTo({ top: 0 });
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [activeSection, settingsOpenCount]);
   const [dragTarget, setDragTarget] = useState<EventTarget | null>(null);
   const dropHostId = hostIdAt(dragTarget);
   const chatDropActive = isChatDrop(dragTarget);
@@ -78,7 +92,6 @@ export function App() {
   const [countryHostId, setCountryHostId] = useState<string | null>(null);
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [vpsSetupHostId, setVpsSetupHostId] = useState<string | null>(null);
-  const updateAvailable = useUpdateStore((s) => Boolean(s.info?.available));
   const vpsSetupHost = vpsSetupHostId ? hosts.find((h) => h.id === vpsSetupHostId) : undefined;
   const [appInstallHostId, setAppInstallHostId] = useState<string | null>(null);
   const appInstallHost = appInstallHostId ? hosts.find((h) => h.id === appInstallHostId) : undefined;
@@ -265,13 +278,13 @@ export function App() {
             <SidebarItem icon={<KeyRound className="h-4 w-4" />} label="Ключи" active={activeSection === 'keys'} count={keys.length} onClick={() => setActiveSection('keys')} />
           </nav>
           <div className="text-xs font-medium">
-            <SidebarUpdateBadge onOpen={() => setActiveSection('settings')} />
+            <SidebarUpdateBadge onOpen={openSettings} />
             <SidebarPromo />
-            <SidebarItem icon={<Settings className="h-4 w-4" />} label="Настройки" active={activeSection === 'settings'} onClick={() => setActiveSection('settings')} />
+            <SidebarItem icon={<Settings className="h-4 w-4" />} label="Настройки" active={activeSection === 'settings'} onClick={openSettings} />
           </div>
         </aside>
 
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main ref={mainRef} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {activeSection === 'keys' && <KeyVault keys={keys} onRefresh={loadInitial} onInstallKey={(keyId) => setBootstrap({ keyId })} />}
 
           {activeSection === 'chat' && <ChatPanel hosts={hosts} dropActive={chatDropActive} />}
@@ -292,10 +305,10 @@ export function App() {
           )}
 
           {activeSection === 'settings' && (
-            <div className="min-h-0 max-w-xl flex-1 space-y-4 overflow-y-auto p-5">
+            <div ref={settingsRef} className="min-h-0 max-w-xl flex-1 space-y-4 overflow-y-auto p-5">
               <h1 className="text-base font-semibold">Настройки</h1>
-              {/* Доступное обновление — первым, чтобы плашка из сайдбара вела прямо к нему. */}
-              {updateAvailable && <UpdateCard />}
+              {/* «Обновления» всегда первыми: к ним ведёт и плашка из сайдбара. */}
+              <UpdateCard />
               <div className="rounded-xl border border-black/10 bg-white/65 p-4 backdrop-blur-md dark:border-white/10 dark:bg-neutral-900/60">
                 <div className="text-sm font-medium">Синхронизация с ~/.ssh/config</div>
                 <p className="mt-1 text-xs text-neutral-500">
@@ -326,8 +339,6 @@ export function App() {
               <AgentAccessPanel hosts={hosts} />
 
               <AboutCard />
-
-              {!updateAvailable && <UpdateCard />}
 
               <BackupPanel onImported={loadInitial} notify={notify} />
 

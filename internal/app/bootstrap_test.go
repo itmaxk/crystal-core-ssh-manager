@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
@@ -17,6 +18,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+	"ssh-launcher/internal/crypto"
 	sshsvc "ssh-launcher/internal/ssh"
 )
 
@@ -248,5 +251,75 @@ func TestBootstrapExistingKey(t *testing.T) {
 	}
 	if keys, _ := a.ListKeys(); len(keys) != 1 {
 		t.Fatalf("existing-key bootstrap must not create keys: %+v", keys)
+	}
+}
+
+// Сервер переустановлен: в known_hosts другой ключ. Bootstrap спрашивает,
+// показывая старый отпечаток, и только после согласия заменяет запись.
+func TestBootstrapReplacesChangedHostKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test server runs POSIX sh")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	srv := startTestSSHServer(t, "secret")
+
+	knownHosts := filepath.Join(home, ".ssh", "known_hosts")
+	oldPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	oldKey, _ := ssh.NewPublicKey(oldPub)
+	stale := knownhosts.Line([]string{knownhosts.Normalize(srv.addr)}, oldKey) + "\n"
+	if err := os.WriteFile(knownHosts, []byte(stale), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	gen, err := crypto.GenerateEd25519("test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, portStr, _ := net.SplitHostPort(srv.addr)
+	port, _ := strconv.Atoi(portStr)
+	run := func(approve bool) (*sshsvc.BootstrapResult, *sshsvc.HostKeyInfo, error) {
+		var asked *sshsvc.HostKeyInfo
+		res, err := sshsvc.RunBootstrap(context.Background(), sshsvc.BootstrapRequest{
+			Hostname: host, Port: port, Username: "root",
+			Password:      []byte("secret"),
+			PublicKey:     gen.PublicKey,
+			PrivateKeyPEM: append([]byte(nil), gen.PrivateKeyPEM...),
+			ConfirmHostKey: func(_ context.Context, info sshsvc.HostKeyInfo) (bool, error) {
+				asked = &info
+				return approve, nil
+			},
+		})
+		return res, asked, err
+	}
+
+	// Отказ: ошибка о смене ключа, known_hosts не тронут.
+	_, asked, err := run(false)
+	if !errors.Is(err, sshsvc.ErrHostKeyMismatch) {
+		t.Fatalf("declined replace: err = %v, want host key mismatch", err)
+	}
+	if asked == nil || !asked.Changed || len(asked.RecordedFingerprints) != 1 || asked.RecordedFingerprints[0] != ssh.FingerprintSHA256(oldKey) {
+		t.Fatalf("user must see the recorded fingerprint: %+v", asked)
+	}
+	if data, _ := os.ReadFile(knownHosts); string(data) != stale {
+		t.Fatalf("known_hosts changed without consent:\n%s", data)
+	}
+
+	// Согласие: ключ заменён, вход по ключу проверен.
+	res, asked, err := run(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.HostKeyReplaced || asked.Fingerprint != res.HostKeyFingerprint {
+		t.Fatalf("unexpected result: %+v (asked %+v)", res, asked)
+	}
+	data, _ := os.ReadFile(knownHosts)
+	if strings.Contains(string(data), strings.Fields(string(ssh.MarshalAuthorizedKey(oldKey)))[1]) {
+		t.Fatalf("old host key still trusted:\n%s", data)
+	}
+
+	// Повторный запуск: ключ уже доверенный, вопроса нет.
+	if res, asked, err = run(true); err != nil || asked != nil || res.HostKeyReplaced {
+		t.Fatalf("second run: res=%+v asked=%+v err=%v", res, asked, err)
 	}
 }

@@ -13,6 +13,15 @@ interface HostKeyInfo {
   remote_addr: string;
   key_type: string;
   fingerprint: string;
+  /** В known_hosts для хоста записан другой ключ. */
+  changed?: boolean;
+  recorded_fingerprints?: string[];
+}
+
+/** Файл ключа хоста на сервере для типа из SSH-протокола. */
+function hostKeyFile(keyType: string): string {
+  const kind = keyType === 'ssh-rsa' ? 'rsa' : keyType.startsWith('ecdsa-') ? 'ecdsa' : 'ed25519';
+  return `/etc/ssh/ssh_host_${kind}_key.pub`;
 }
 
 interface BootstrapModalProps {
@@ -66,6 +75,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
   const [createdKeyName, setCreatedKeyName] = useState('');
   const [installedKeyName, setInstalledKeyName] = useState('');
   const [assignError, setAssignError] = useState<string | null>(null);
+  const [hostKeyReplaced, setHostKeyReplaced] = useState(false);
 
   const [phase, setPhase] = useState<'form' | 'running' | 'success'>('form');
   const [currentStep, setCurrentStep] = useState<BootstrapStep | null>(null);
@@ -90,6 +100,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
     setCreatedKeyName('');
     setInstalledKeyName('');
     setAssignError(null);
+    setHostKeyReplaced(false);
     setPassword('');
     setPhase('form');
     setCurrentStep(null);
@@ -133,6 +144,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
       });
       setPassword('');
       setInstalledKeyName(res.key_name);
+      setHostKeyReplaced(res.host_key_replaced);
       if (newKey) {
         setKeyId(res.key_id);
         setCreatedKeyName(res.key_name);
@@ -251,7 +263,36 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
                         {isDone ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" /> : isFailed ? <AlertTriangle className="h-4 w-4 shrink-0 text-red-500" /> : isActive ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-500" /> : <span className="h-4 w-4 shrink-0 rounded-full border border-neutral-300 dark:border-neutral-700" />}
                         <span className={isDone || isActive ? 'text-neutral-900 dark:text-neutral-100' : 'text-neutral-400'}>{step.label}</span>
                       </div>
-                      {step.id === 'connect_password' && pendingHostKey && (
+                      {step.id === 'connect_password' && pendingHostKey?.changed && (
+                        <div className="ml-6 rounded-xl border border-red-500/40 bg-red-500/10 p-3">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                            <ShieldAlert className="h-4 w-4" /> Ключ сервера изменился
+                          </div>
+                          <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-700 dark:text-neutral-300">
+                            Сервер предъявил не тот ключ, что записан в known_hosts. Так бывает после переустановки сервера, но так же выглядит и перехват соединения. Пароль пока не отправлен.
+                          </p>
+                          <div className="mt-2 space-y-1.5 font-mono text-[11px] text-neutral-700 dark:text-neutral-300">
+                            <div>
+                              <div className="mb-0.5 font-sans text-neutral-500">Был:</div>
+                              {(pendingHostKey.recorded_fingerprints ?? []).map((fp) => (
+                                <div key={fp} className="break-all rounded bg-black/10 p-1.5 line-through opacity-70 dark:bg-black/30">{fp}</div>
+                              ))}
+                            </div>
+                            <div>
+                              <div className="mb-0.5 font-sans text-neutral-500">Сейчас ({pendingHostKey.key_type}):</div>
+                              <div className="break-all rounded bg-black/10 p-1.5 dark:bg-black/30">{pendingHostKey.fingerprint}</div>
+                            </div>
+                          </div>
+                          <p className="mt-2 text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                            Сверьте новый отпечаток в веб-консоли хостера: <span className="select-all font-mono">ssh-keygen -lf {hostKeyFile(pendingHostKey.key_type)}</span>
+                          </p>
+                          <div className="mt-3 flex justify-end gap-2">
+                            <button type="button" onClick={() => handleHostKeyDecision(false)} className="rounded-md px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-black/10 dark:text-neutral-300">Отмена</button>
+                            <button type="button" onClick={() => handleHostKeyDecision(true)} className="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-500">Сервер переустановлен — заменить ключ</button>
+                          </div>
+                        </div>
+                      )}
+                      {step.id === 'connect_password' && pendingHostKey && !pendingHostKey.changed && (
                         <div className="ml-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
                           <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
                             <ShieldAlert className="h-4 w-4" /> Подтвердите отпечаток нового хоста
@@ -281,6 +322,13 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
                     <button type="button" onClick={() => { setError(null); setPhase('form'); }} className="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-500">Попробовать снова</button>
                   </div>
                 </div>
+              )}
+
+              {phase === 'success' && hostKeyReplaced && (
+                <p className="flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  Ключ хоста заменён в ~/.ssh/known_hosts, старая запись удалена.
+                </p>
               )}
 
               {phase === 'success' && host && (

@@ -571,6 +571,7 @@ export namespace ssh {
 	export class BootstrapResult {
 	    host_key_fingerprint: string;
 	    key_already_present: boolean;
+	    host_key_replaced: boolean;
 	    key_id: string;
 	    key_name: string;
 	
@@ -582,6 +583,7 @@ export namespace ssh {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.host_key_fingerprint = source["host_key_fingerprint"];
 	        this.key_already_present = source["key_already_present"];
+	        this.host_key_replaced = source["host_key_replaced"];
 	        this.key_id = source["key_id"];
 	        this.key_name = source["key_name"];
 	    }

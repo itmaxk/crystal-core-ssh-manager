@@ -34,6 +34,11 @@ type HostKeyInfo struct {
 	RemoteAddr  string `json:"remote_addr"`
 	KeyType     string `json:"key_type"`
 	Fingerprint string `json:"fingerprint"`
+	// Changed: в known_hosts для хоста записан другой ключ (сервер
+	// переустановлен или соединение перехвачено). Подтверждение заменяет
+	// записанные ключи RecordedFingerprints новым.
+	Changed              bool     `json:"changed"`
+	RecordedFingerprints []string `json:"recorded_fingerprints,omitempty"`
 }
 
 type BootstrapRequest struct {
@@ -52,6 +57,8 @@ type BootstrapRequest struct {
 type BootstrapResult struct {
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	KeyAlreadyPresent  bool   `json:"key_already_present"`
+	// HostKeyReplaced: изменившийся ключ хоста заменён в known_hosts.
+	HostKeyReplaced bool `json:"host_key_replaced"`
 	// KeyID и KeyName заполняет приложение: ключ из Key Vault, который
 	// установлен на сервер (в том числе только что созданный).
 	KeyID   string `json:"key_id"`
@@ -93,7 +100,8 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 	addr := net.JoinHostPort(req.Hostname, strconv.Itoa(req.Port))
 	var pinnedHostKey ssh.PublicKey
 	var pinnedFingerprint string
-	var newHostKey bool
+	var pinnedRemote net.Addr
+	var newHostKey, replaceHostKey bool
 
 	emit(StepConnectPassword, "Подключение к серверу и проверка отпечатка хоста...")
 
@@ -112,8 +120,9 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 		Timeout: timeout,
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 			fp := ssh.FingerprintSHA256(key)
-			known, err := checkKnownHost(hostname, remote, key)
-			if err != nil {
+			known, recorded, err := hostKeyStatus(hostname, remote, key)
+			changed := errors.Is(err, ErrHostKeyMismatch)
+			if err != nil && (!changed || req.ConfirmHostKey == nil) {
 				return err
 			}
 			if !known {
@@ -121,21 +130,28 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 					return fmt.Errorf("%w (%s %s)", ErrHostKeyUnknown, key.Type(), fp)
 				}
 				ok, cbErr := req.ConfirmHostKey(ctx, HostKeyInfo{
-					Hostname:    hostname,
-					RemoteAddr:  remote.String(),
-					KeyType:     key.Type(),
-					Fingerprint: fp,
+					Hostname:             hostname,
+					RemoteAddr:           remote.String(),
+					KeyType:              key.Type(),
+					Fingerprint:          fp,
+					Changed:              changed,
+					RecordedFingerprints: recorded,
 				})
 				if cbErr != nil {
 					return fmt.Errorf("host key confirmation error: %w", cbErr)
 				}
 				if !ok {
+					if changed {
+						return err
+					}
 					return errors.New("подключение отклонено пользователем (HostKey не подтверждён)")
 				}
-				newHostKey = true
+				newHostKey = !changed
+				replaceHostKey = changed
 			}
 			pinnedHostKey = key
 			pinnedFingerprint = fp
+			pinnedRemote = remote
 			return nil
 		},
 		HostKeyAlgorithms: knownHostKeyAlgorithms(addr),
@@ -148,7 +164,13 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 	}
 	defer passClient.Close()
 
-	if newHostKey {
+	// known_hosts меняем только после успешного входа по паролю.
+	switch {
+	case replaceHostKey:
+		if err := ReplaceKnownHost(addr, pinnedRemote, pinnedHostKey); err != nil {
+			return nil, fmt.Errorf("replace host key: %w", err)
+		}
+	case newHostKey:
 		if err := AddKnownHost(addr, pinnedHostKey); err != nil {
 			return nil, fmt.Errorf("save host key: %w", err)
 		}
@@ -186,6 +208,7 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 	return &BootstrapResult{
 		HostKeyFingerprint: pinnedFingerprint,
 		KeyAlreadyPresent:  alreadyPresent,
+		HostKeyReplaced:    replaceHostKey,
 	}, nil
 }
 
