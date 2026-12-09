@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -87,7 +88,8 @@ func TestReplaceKnownHost(t *testing.T) {
 	if !strings.HasSuffix(got, knownhosts.Line([]string{host}, newKey)+"\n") {
 		t.Errorf("new key not appended:\n%s", got)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0640 {
+	// В Windows нет POSIX-прав: os.Stat всегда отдаёт 0666.
+	if fi, _ := os.Stat(path); runtime.GOOS != "windows" && fi.Mode().Perm() != 0640 {
 		t.Errorf("file mode changed to %v", fi.Mode().Perm())
 	}
 
