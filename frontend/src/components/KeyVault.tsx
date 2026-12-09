@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Copy, Eye, EyeOff, FileUp, KeyRound, Lock, Plus, Sparkles, Star, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Eye, EyeOff, FileUp, KeyRound, Lock, Plus, Server, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { DeleteKey, GenerateKey, GetVaultInfo, ImportKey, LockKeys, SetDefaultKey } from '../../wailsjs/go/app/App';
 import { SSHKey } from '../types/ssh';
 import { SecretCopyButton } from './SecretCopy';
@@ -7,9 +7,11 @@ import { SecretCopyButton } from './SecretCopy';
 interface KeyVaultProps {
   keys: SSHKey[];
   onRefresh: () => Promise<void>;
+  /** Открыть One-Click Bootstrap: установить ключ на сервер по паролю (без keyId — новый ключ). */
+  onInstallKey: (keyId?: string) => void;
 }
 
-export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh }) => {
+export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh, onInstallKey }) => {
   const [modalMode, setModalMode] = useState<null | 'generate' | 'import'>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -102,6 +104,9 @@ export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh }) => {
           <button type="button" onClick={handleLock} disabled={locking} title="Выгрузить ключи из системного ssh-agent" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 bg-white/70 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-white disabled:opacity-50 dark:border-white/10 dark:bg-white/5 dark:text-neutral-200">
             <Lock className="h-3.5 w-3.5" /> {locking ? 'Блокировка…' : 'Заблокировать'}
           </button>
+          <button type="button" onClick={() => onInstallKey()} title="Есть только логин и пароль: создать новый ключ, установить на сервер и проверить вход" className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-black/10 bg-white/70 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-white dark:border-white/10 dark:bg-white/5 dark:text-neutral-200">
+            <Server className="h-3.5 w-3.5" /> Ключ на сервер
+          </button>
           <button type="button" onClick={() => openModal('import')} title="Импортировать приватный ключ" className="flex shrink-0 items-center whitespace-nowrap gap-1.5 rounded-lg border border-black/10 bg-white/70 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-white dark:border-white/10 dark:bg-white/5 dark:text-neutral-200">
             <FileUp className="h-3.5 w-3.5" /> Импорт
           </button>
@@ -134,6 +139,9 @@ export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh }) => {
           <button type="button" onClick={() => openModal('generate')} className="mt-4 flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500">
             <Sparkles className="h-3.5 w-3.5" /> Сгенерировать первый ключ
           </button>
+          <button type="button" onClick={() => onInstallKey()} className="mt-2 text-xs font-medium text-blue-600 hover:underline">
+            Есть только логин и пароль от сервера? Создать ключ и установить его
+          </button>
         </div>
       ) : (
         <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
@@ -156,6 +164,9 @@ export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh }) => {
                 {!key.is_default && (
                   <button type="button" onClick={async () => { await SetDefaultKey(key.id); await onRefresh(); }} className="rounded-lg px-2.5 py-1.5 text-xs text-neutral-600 hover:bg-black/5 dark:text-neutral-300 dark:hover:bg-white/10">По умолчанию</button>
                 )}
+                <button type="button" onClick={() => onInstallKey(key.id)} title="Установить этот ключ на сервер по логину и паролю" className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-neutral-600 hover:bg-black/5 dark:text-neutral-300 dark:hover:bg-white/10">
+                  <Server className="h-3.5 w-3.5" /> На сервер
+                </button>
                 {key.has_passphrase && (
                   <SecretCopyButton source={{ kind: 'key', id: key.id }} label="Фраза" title="Скопировать парольную фразу ключа" className="border border-transparent" />
                 )}

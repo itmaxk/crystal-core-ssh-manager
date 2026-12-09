@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { CancelBootstrap, ResolveHostKey, RunBootstrap } from '../../wailsjs/go/app/App';
-import { EnvTag, HostGroup, ParsedTarget, SSHKey } from '../types/ssh';
+import { EnvTag, Host, HostGroup, ParsedTarget, SSHKey } from '../types/ssh';
 
 type BootstrapStep = 'generate_key' | 'connect_password' | 'deploy_key' | 'verify_key' | 'done';
 
@@ -20,6 +20,15 @@ interface BootstrapModalProps {
   keys: SSHKey[];
   groups: HostGroup[];
   initialTarget?: ParsedTarget | null;
+  /** Ключ, выбранный при открытии; по умолчанию — создать новый. */
+  initialKeyId?: string;
+  /**
+   * Сервер из списка: адрес берётся из него, а после установки ключ
+   * привязывается к этому серверу вместо создания нового.
+   */
+  host?: Host | null;
+  onAssignKey?: (hostId: string, keyId: string) => Promise<void>;
+  onConnectHost?: (hostId: string) => void;
   onClose: () => void;
   /** Вызывается, когда Bootstrap создал и сохранил в Key Vault новый ключ. */
   onKeysChanged: () => void;
@@ -45,7 +54,7 @@ const STEPS: { id: BootstrapStep; label: string }[] = [
 ];
 
 export const BootstrapModal: React.FC<BootstrapModalProps> = ({
-  isOpen, keys, groups, initialTarget, onClose, onKeysChanged, onSaveAndConnect,
+  isOpen, keys, groups, initialTarget, initialKeyId, host, onAssignKey, onConnectHost, onClose, onKeysChanged, onSaveAndConnect,
 }) => {
   const [hostname, setHostname] = useState(initialTarget?.hostname ?? '');
   const [port, setPort] = useState(initialTarget?.port ?? 22);
@@ -55,6 +64,8 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
   // Есть только логин и пароль — первым делом создаём для сервера новый ключ.
   const [keyId, setKeyId] = useState(NEW_KEY);
   const [createdKeyName, setCreatedKeyName] = useState('');
+  const [installedKeyName, setInstalledKeyName] = useState('');
+  const [assignError, setAssignError] = useState<string | null>(null);
 
   const [phase, setPhase] = useState<'form' | 'running' | 'success'>('form');
   const [currentStep, setCurrentStep] = useState<BootstrapStep | null>(null);
@@ -70,19 +81,24 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
   // списка ключей), чтобы не потерять введённые данные.
   useEffect(() => {
     if (!isOpen) return;
-    setHostname(initialTarget?.hostname ?? '');
-    setPort(initialTarget?.port ?? 22);
-    setUsername(initialTarget?.username ?? 'root');
-    setServerName(initialTarget?.hostname ?? '');
-    setKeyId(NEW_KEY);
+    const target = host ? { hostname: host.hostname, port: host.port, username: host.username } : initialTarget;
+    setHostname(target?.hostname ?? '');
+    setPort(target?.port ?? 22);
+    setUsername(target?.username ?? 'root');
+    setServerName(target?.hostname ?? '');
+    setKeyId(initialKeyId && keys.some((k) => k.id === initialKeyId) ? initialKeyId : NEW_KEY);
     setCreatedKeyName('');
+    setInstalledKeyName('');
+    setAssignError(null);
     setPassword('');
     setPhase('form');
     setCurrentStep(null);
     setPendingHostKey(null);
     setError(null);
     setEnvTag(groups.find((g) => g.name === 'dev')?.name ?? groups[0]?.name ?? 'dev');
-  }, [isOpen, initialTarget]);
+    // host — по id: после привязки ключа список серверов обновляется, и
+    // новый объект того же сервера не должен сбрасывать окно с результатом.
+  }, [isOpen, initialTarget, initialKeyId, host?.id]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -116,10 +132,18 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
         new_key: newKey,
       });
       setPassword('');
+      setInstalledKeyName(res.key_name);
       if (newKey) {
         setKeyId(res.key_id);
         setCreatedKeyName(res.key_name);
         onKeysChanged();
+      }
+      if (host && onAssignKey) {
+        try {
+          await onAssignKey(host.id, res.key_id);
+        } catch (err: unknown) {
+          setAssignError(err instanceof Error ? err.message : String(err));
+        }
       }
       setCurrentStep('done');
       setPhase('success');
@@ -145,6 +169,8 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
 
   // Шаг создания ключа показываем, только если ключ создаётся (или уже создан).
   const steps = keyId === NEW_KEY || createdKeyName ? STEPS : STEPS.filter((s) => s.id !== 'generate_key');
+  // Фокус по пропсам: состояние формы в первом кадре ещё от прошлого открытия.
+  const hasTarget = Boolean(host || initialTarget);
   const currentStepIdx = currentStep ? steps.findIndex((s) => s.id === currentStep) : -1;
 
   return (
@@ -153,7 +179,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
         <div className="flex items-center justify-between border-b border-black/10 px-5 py-3.5 dark:border-white/10">
           <div>
             <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">One-Click Bootstrap</h2>
-            <p className="text-xs text-neutral-500">Настройка входа по SSH-ключу на новом сервере</p>
+            <p className="text-xs text-neutral-500">{host ? `Перевод сервера «${host.name}» на вход по SSH-ключу` : 'Настройка входа по SSH-ключу на сервере'}</p>
           </div>
           <button type="button" onClick={handleClose} className="rounded-lg p-1.5 text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10">
             <X className="h-4 w-4" />
@@ -166,21 +192,21 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
               <div className="grid grid-cols-12 gap-2.5">
                 <div className="col-span-8">
                   <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">Хост / IP</label>
-                  <input type="text" required value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="185.12.34.56" className="w-full rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 font-mono text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
+                  <input type="text" required autoFocus={!hasTarget} readOnly={Boolean(host)} value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="185.12.34.56" className="w-full read-only:opacity-60 rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 font-mono text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
                 </div>
                 <div className="col-span-4">
                   <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">Порт</label>
-                  <input type="number" min={1} max={65535} value={port} onChange={(e) => setPort(Number(e.target.value))} className="w-full rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 font-mono text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
+                  <input type="number" min={1} max={65535} readOnly={Boolean(host)} value={port} onChange={(e) => setPort(Number(e.target.value))} className="w-full read-only:opacity-60 rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 font-mono text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
                 </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">Пользователь</label>
-                <input type="text" required value={username} onChange={(e) => setUsername(e.target.value)} className="w-full rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 font-mono text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
+                <input type="text" required readOnly={Boolean(host)} value={username} onChange={(e) => setUsername(e.target.value)} className="w-full read-only:opacity-60 rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 font-mono text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">Временный пароль</label>
                 <div className="relative">
-                  <input type={showPassword ? 'text' : 'password'} required autoFocus value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Пароль от VPS" className="w-full rounded-lg border border-black/10 bg-black/[0.03] py-1.5 pl-3 pr-9 text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
+                  <input type={showPassword ? 'text' : 'password'} required autoFocus={hasTarget} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Пароль от VPS" className="w-full rounded-lg border border-black/10 bg-black/[0.03] py-1.5 pl-3 pr-9 text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
                   <button type="button" onClick={() => setShowPassword((v) => !v)} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400">
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -257,7 +283,25 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
                 </div>
               )}
 
-              {phase === 'success' && (
+              {phase === 'success' && host && (
+                <div className="space-y-3 border-t border-black/10 pt-3.5 dark:border-white/10">
+                  {assignError ? (
+                    <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
+                      Ключ «{installedKeyName}» установлен, но не привязан к серверу: {assignError}. Выберите его через «Изменить сервер».
+                    </div>
+                  ) : (
+                    <p className="flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+                      <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                      Сервер «{host.name}» теперь входит по ключу «{installedKeyName}»{createdKeyName ? ' — новый ключ сохранён в Key Vault' : ''}.
+                    </p>
+                  )}
+                  <button type="button" onClick={() => { onConnectHost?.(host.id); onClose(); }} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
+                    <Terminal className="h-4 w-4" /> Открыть в терминале
+                  </button>
+                </div>
+              )}
+
+              {phase === 'success' && !host && (
                 <div className="space-y-3 border-t border-black/10 pt-3.5 dark:border-white/10">
                   {createdKeyName && (
                     <p className="flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">

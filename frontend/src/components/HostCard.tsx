@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AppWindow, ArrowLeftRight, KeyRound, Loader2, Monitor, Pencil, Pin, Play, Rocket, Trash2, Upload } from 'lucide-react';
+import { AppWindow, ArrowLeftRight, KeyRound, KeySquare, Loader2, Monitor, Pencil, Pin, Play, Rocket, Trash2, Upload } from 'lucide-react';
 import { Host, TunnelSummary } from '../types/ssh';
 import { isRDPTunnel, portOf } from './TunnelManager';
 import { CountryFlag } from './CountryFlag';
@@ -21,6 +21,8 @@ interface HostCardProps {
   onPinTemporary?: (hostId: string) => void;
   onOpenTunnels?: (hostId: string) => void;
   onEdit?: (hostId: string) => void;
+  /** One-Click Bootstrap: установить ключ по паролю и привязать к серверу. */
+  onBootstrap?: (hostId: string) => void;
   onVpsSetup?: (hostId: string) => void;
   onAppInstall?: (hostId: string) => void;
   onOpenRDP?: (tunnelId: string) => Promise<void>;
@@ -44,6 +46,7 @@ export const HostCard: React.FC<HostCardProps> = ({
   onPinTemporary,
   onOpenTunnels,
   onEdit,
+  onBootstrap,
   onVpsSetup,
   onAppInstall,
   onOpenRDP,
@@ -208,6 +211,18 @@ export const HostCard: React.FC<HostCardProps> = ({
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1">
+        {onBootstrap && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onBootstrap(host.id); }}
+            onDoubleClick={(e) => e.stopPropagation()}
+            title="Вход по паролю → установить SSH-ключ (One-Click Bootstrap)"
+            aria-label="Установить SSH-ключ на сервер по паролю"
+            className="rounded-md px-1.5 py-1 text-neutral-400 opacity-0 transition hover:bg-black/5 hover:text-neutral-700 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-neutral-200"
+          >
+            <KeySquare className="h-3 w-3" />
+          </button>
+        )}
         {onVpsSetup && (
           <button
             type="button"

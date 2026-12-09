@@ -68,8 +68,9 @@ export function App() {
   const chatDropActive = isChatDrop(dragTarget);
   const chatUnread = useChatStore(selectUnread);
   const [tunnelHostFilter, setTunnelHostFilter] = useState('');
-  const [bootstrapOpen, setBootstrapOpen] = useState(false);
-  const [bootstrapTarget, setBootstrapTarget] = useState<ParsedTarget | null>(null);
+  // Bootstrap открывается из Omnibar (адрес), «Ключей» (ключ) или карточки сервера.
+  const [bootstrap, setBootstrap] = useState<{ target?: ParsedTarget; keyId?: string; hostId?: string } | null>(null);
+  const bootstrapHost = bootstrap?.hostId ? hosts.find((h) => h.id === bootstrap.hostId) ?? null : null;
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [importCount, setImportCount] = useState<number | null>(null);
   const [hostDraft, setHostDraft] = useState<HostDraft | null>(null);
@@ -242,10 +243,7 @@ export function App() {
             keys={keys}
             onConnectHost={(id, mode) => connectHosts([id], mode)}
             onQuickConnect={(target, keyId, mode) => quickConnect(target, keyId, mode)}
-            onStartBootstrap={(target) => {
-              setBootstrapTarget(target);
-              setBootstrapOpen(true);
-            }}
+            onStartBootstrap={(target) => setBootstrap({ target })}
           />
         </div>
 
@@ -274,7 +272,7 @@ export function App() {
         </aside>
 
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          {activeSection === 'keys' && <KeyVault keys={keys} onRefresh={loadInitial} />}
+          {activeSection === 'keys' && <KeyVault keys={keys} onRefresh={loadInitial} onInstallKey={(keyId) => setBootstrap({ keyId })} />}
 
           {activeSection === 'chat' && <ChatPanel hosts={hosts} dropActive={chatDropActive} />}
 
@@ -410,6 +408,7 @@ export function App() {
                     onPinTemporary={pinHost}
                     onOpenTunnels={(id) => { setTunnelHostFilter(id); setActiveSection('tunnels'); }}
                     onEdit={() => setHostDraft(hostToDraft(host))}
+                    onBootstrap={host.jump_host_id ? undefined : (id) => setBootstrap({ hostId: id })}
                     onVpsSetup={setVpsSetupHostId}
                     onAppInstall={setAppInstallHostId}
                     onOpenRDP={openRDP}
@@ -541,14 +540,22 @@ export function App() {
       )}
 
       <BootstrapModal
-        isOpen={bootstrapOpen}
+        isOpen={bootstrap !== null}
         keys={keys}
         groups={groups}
-        initialTarget={bootstrapTarget}
-        onClose={() => setBootstrapOpen(false)}
+        initialTarget={bootstrap?.target ?? null}
+        initialKeyId={bootstrap?.keyId}
+        host={bootstrapHost}
+        onAssignKey={async (hostId, keyId) => {
+          const h = hosts.find((x) => x.id === hostId);
+          if (!h) throw new Error('сервер удалён');
+          await saveHost({ ...hostToDraft(h), key_id: keyId }, false);
+        }}
+        onConnectHost={(id) => connectHosts([id], 'tabs')}
+        onClose={() => setBootstrap(null)}
         onKeysChanged={loadInitial}
         onSaveAndConnect={async (data) => {
-          setBootstrapOpen(false);
+          setBootstrap(null);
           await saveAndConnectHost(data);
         }}
       />
