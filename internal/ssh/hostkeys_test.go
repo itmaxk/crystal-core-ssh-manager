@@ -14,6 +14,16 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
+// setTestHome подменяет домашнюю папку: os.UserHomeDir берёт её из HOME,
+// а в Windows — из USERPROFILE.
+func setTestHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
 func testHostKey(t *testing.T) ssh.PublicKey {
 	t.Helper()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
@@ -28,8 +38,7 @@ func testHostKey(t *testing.T) ssh.PublicKey {
 }
 
 func TestReplaceKnownHost(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := setTestHome(t)
 	path := filepath.Join(home, ".ssh", "known_hosts")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
@@ -91,8 +100,7 @@ func TestReplaceKnownHost(t *testing.T) {
 }
 
 func TestReplaceKnownHostCreatesFile(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := setTestHome(t)
 	key := testHostKey(t)
 	if err := ReplaceKnownHost("10.0.0.1:2222", nil, key); err != nil {
 		t.Fatal(err)
