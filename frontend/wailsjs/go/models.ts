@@ -167,6 +167,7 @@ export namespace app {
 	    username: string;
 	    password: string;
 	    key_id: string;
+	    new_key: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BootstrapInput(source);
@@ -179,6 +180,7 @@ export namespace app {
 	        this.username = source["username"];
 	        this.password = source["password"];
 	        this.key_id = source["key_id"];
+	        this.new_key = source["new_key"];
 	    }
 	}
 	export class ChatConfigInput {
@@ -569,6 +571,8 @@ export namespace ssh {
 	export class BootstrapResult {
 	    host_key_fingerprint: string;
 	    key_already_present: boolean;
+	    key_id: string;
+	    key_name: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new BootstrapResult(source);
@@ -578,6 +582,8 @@ export namespace ssh {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.host_key_fingerprint = source["host_key_fingerprint"];
 	        this.key_already_present = source["key_already_present"];
+	        this.key_id = source["key_id"];
+	        this.key_name = source["key_name"];
 	    }
 	}
 	export class ImportedHost {

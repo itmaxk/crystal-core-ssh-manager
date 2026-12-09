@@ -846,6 +846,86 @@ type BootstrapInput struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	KeyID    string `json:"key_id"`
+	// NewKey: первым шагом создать для сервера новый ed25519-ключ вместо
+	// установки существующего (KeyID тогда игнорируется). Ключ попадает в
+	// Key Vault только после успешной проверки входа по нему.
+	NewKey bool `json:"new_key"`
+}
+
+// bootstrapKey — ключ, который Bootstrap установит на сервер.
+type bootstrapKey struct {
+	existing   *db.SSHKey           // ключ из Key Vault
+	generated  *crypto.GeneratedKey // новый ключ, ещё не сохранённый
+	name       string
+	publicKey  string
+	privPEM    []byte
+	passphrase []byte
+}
+
+func (k *bootstrapKey) zero() {
+	crypto.ZeroBytes(k.privPEM)
+	crypto.ZeroBytes(k.passphrase)
+}
+
+func (a *App) prepareBootstrapKey(ctx context.Context, in BootstrapInput) (*bootstrapKey, error) {
+	if !in.NewKey {
+		k, err := a.store.Keys.GetByID(ctx, in.KeyID)
+		if err != nil {
+			return nil, fmt.Errorf("load key: %w", err)
+		}
+		privPEM, passphrase, err := a.decryptKey(k)
+		if err != nil {
+			return nil, err
+		}
+		return &bootstrapKey{existing: k, name: k.Name, publicKey: k.PublicKey, privPEM: privPEM, passphrase: passphrase}, nil
+	}
+
+	name, err := a.uniqueKeyName(ctx, strings.TrimSpace(in.Username)+"@"+strings.TrimSpace(in.Hostname))
+	if err != nil {
+		return nil, err
+	}
+	gen, err := crypto.GenerateEd25519(name, nil)
+	if err != nil {
+		return nil, err
+	}
+	// RunBootstrap затирает переданный ему PEM, а сохранить ключ нужно после.
+	privPEM := append([]byte(nil), gen.PrivateKeyPEM...)
+	return &bootstrapKey{generated: gen, name: name, publicKey: gen.PublicKey, privPEM: privPEM}, nil
+}
+
+// uniqueKeyName возвращает base или «base (N)», если имя в Key Vault занято.
+func (a *App) uniqueKeyName(ctx context.Context, base string) (string, error) {
+	keys, err := a.store.Keys.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		taken[k.Name] = true
+	}
+	name := base
+	for i := 2; taken[name]; i++ {
+		name = fmt.Sprintf("%s (%d)", base, i)
+	}
+	return name, nil
+}
+
+// saveBootstrapKey сохраняет созданный ключ в Key Vault. Если других ключей
+// нет, он становится ключом по умолчанию.
+func (a *App) saveBootstrapKey(ctx context.Context, bk *bootstrapKey) (*db.SSHKey, error) {
+	gen := bk.generated
+	keys, err := a.store.Keys.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.AddKey(AddKeyInput{
+		Name:          bk.name,
+		KeyType:       gen.KeyType,
+		Fingerprint:   gen.Fingerprint,
+		PublicKey:     gen.PublicKey,
+		PrivateKeyPEM: string(gen.PrivateKeyPEM),
+		IsDefault:     len(keys) == 0,
+	})
 }
 
 func (a *App) RunBootstrap(in BootstrapInput) (*sshsvc.BootstrapResult, error) {
@@ -872,13 +952,23 @@ func (a *App) RunBootstrap(in BootstrapInput) (*sshsvc.BootstrapResult, error) {
 		a.bootstrapMu.Unlock()
 	}()
 
-	k, err := a.store.Keys.GetByID(ctx, in.KeyID)
-	if err != nil {
-		return nil, fmt.Errorf("load key: %w", err)
+	progress := func(step sshsvc.BootstrapStep, message string) {
+		a.emit("bootstrap:progress", map[string]any{
+			"step":    step,
+			"message": message,
+		})
 	}
-	privPEM, passphrase, err := a.decryptKey(k)
+
+	if in.NewKey {
+		progress(sshsvc.StepGenerateKey, "Создание нового ed25519-ключа для сервера...")
+	}
+	bk, err := a.prepareBootstrapKey(ctx, in)
 	if err != nil {
 		return nil, err
+	}
+	defer bk.zero()
+	if bk.generated != nil {
+		defer crypto.ZeroBytes(bk.generated.PrivateKeyPEM)
 	}
 
 	req := sshsvc.BootstrapRequest{
@@ -886,16 +976,16 @@ func (a *App) RunBootstrap(in BootstrapInput) (*sshsvc.BootstrapResult, error) {
 		Port:          in.Port,
 		Username:      strings.TrimSpace(in.Username),
 		Password:      password,
-		PublicKey:     k.PublicKey,
-		PrivateKeyPEM: privPEM,
-		Passphrase:    passphrase,
+		PublicKey:     bk.publicKey,
+		PrivateKeyPEM: bk.privPEM,
+		Passphrase:    bk.passphrase,
 		ConfirmHostKey: func(ctx context.Context, info sshsvc.HostKeyInfo) (bool, error) {
 			ch := make(chan bool, 1)
 			a.bootstrapMu.Lock()
 			a.hostKeyCh = ch
 			a.bootstrapMu.Unlock()
 
-			runtime.EventsEmit(a.ctx, "bootstrap:confirm_host_key", info)
+			a.emit("bootstrap:confirm_host_key", info)
 			timer := time.NewTimer(sshsvc.HostKeyConfirmTimeout)
 			defer timer.Stop()
 			select {
@@ -907,20 +997,26 @@ func (a *App) RunBootstrap(in BootstrapInput) (*sshsvc.BootstrapResult, error) {
 				return false, ctx.Err()
 			}
 		},
-		OnProgress: func(step sshsvc.BootstrapStep, message string) {
-			runtime.EventsEmit(a.ctx, "bootstrap:progress", map[string]any{
-				"step":    step,
-				"message": message,
-			})
-		},
+		OnProgress: progress,
 	}
 	res, err := sshsvc.RunBootstrap(ctx, req)
-	if err == nil {
-		if loadErr := a.ensureKeyReady(k.ID); loadErr != nil {
-			a.warnf("load key into ssh-agent: %v", loadErr)
-		}
+	if err != nil {
+		return nil, err
 	}
-	return res, err
+
+	key := bk.existing
+	if bk.generated != nil {
+		// Отменять уже нечего: ключ стоит на сервере, его нужно сохранить.
+		key, err = a.saveBootstrapKey(context.WithoutCancel(ctx), bk)
+		if err != nil {
+			return nil, fmt.Errorf("ключ установлен на сервер, но не сохранён в Key Vault: %w", err)
+		}
+	} else if loadErr := a.ensureKeyReady(key.ID); loadErr != nil {
+		a.warnf("load key into ssh-agent: %v", loadErr)
+	}
+	res.KeyID = key.ID
+	res.KeyName = key.Name
+	return res, nil
 }
 
 // CancelBootstrap прерывает текущий Bootstrap (закрытие модального окна).

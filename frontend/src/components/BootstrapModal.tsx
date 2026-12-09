@@ -6,7 +6,7 @@ import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { CancelBootstrap, ResolveHostKey, RunBootstrap } from '../../wailsjs/go/app/App';
 import { EnvTag, HostGroup, ParsedTarget, SSHKey } from '../types/ssh';
 
-type BootstrapStep = 'connect_password' | 'deploy_key' | 'verify_key' | 'done';
+type BootstrapStep = 'generate_key' | 'connect_password' | 'deploy_key' | 'verify_key' | 'done';
 
 interface HostKeyInfo {
   hostname: string;
@@ -20,8 +20,9 @@ interface BootstrapModalProps {
   keys: SSHKey[];
   groups: HostGroup[];
   initialTarget?: ParsedTarget | null;
-  initialKeyId?: string;
   onClose: () => void;
+  /** Вызывается, когда Bootstrap создал и сохранил в Key Vault новый ключ. */
+  onKeysChanged: () => void;
   onSaveAndConnect: (data: {
     name: string;
     hostname: string;
@@ -32,7 +33,11 @@ interface BootstrapModalProps {
   }) => void;
 }
 
+/** Значение селектора ключа: создать для сервера новый ключ. */
+const NEW_KEY = '__new__';
+
 const STEPS: { id: BootstrapStep; label: string }[] = [
+  { id: 'generate_key', label: 'Создание нового SSH-ключа' },
   { id: 'connect_password', label: 'Подключение и проверка отпечатка хоста' },
   { id: 'deploy_key', label: 'Установка ключа в ~/.ssh/authorized_keys' },
   { id: 'verify_key', label: 'Верификация входа без пароля' },
@@ -40,14 +45,16 @@ const STEPS: { id: BootstrapStep; label: string }[] = [
 ];
 
 export const BootstrapModal: React.FC<BootstrapModalProps> = ({
-  isOpen, keys, groups, initialTarget, initialKeyId, onClose, onSaveAndConnect,
+  isOpen, keys, groups, initialTarget, onClose, onKeysChanged, onSaveAndConnect,
 }) => {
   const [hostname, setHostname] = useState(initialTarget?.hostname ?? '');
   const [port, setPort] = useState(initialTarget?.port ?? 22);
   const [username, setUsername] = useState(initialTarget?.username ?? 'root');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [keyId, setKeyId] = useState(initialKeyId || keys.find((k) => k.is_default)?.id || keys[0]?.id || '');
+  // Есть только логин и пароль — первым делом создаём для сервера новый ключ.
+  const [keyId, setKeyId] = useState(NEW_KEY);
+  const [createdKeyName, setCreatedKeyName] = useState('');
 
   const [phase, setPhase] = useState<'form' | 'running' | 'success'>('form');
   const [currentStep, setCurrentStep] = useState<BootstrapStep | null>(null);
@@ -67,14 +74,15 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
     setPort(initialTarget?.port ?? 22);
     setUsername(initialTarget?.username ?? 'root');
     setServerName(initialTarget?.hostname ?? '');
-    setKeyId(initialKeyId || keys.find((k) => k.is_default)?.id || keys[0]?.id || '');
+    setKeyId(NEW_KEY);
+    setCreatedKeyName('');
     setPassword('');
     setPhase('form');
     setCurrentStep(null);
     setPendingHostKey(null);
     setError(null);
     setEnvTag(groups.find((g) => g.name === 'dev')?.name ?? groups[0]?.name ?? 'dev');
-  }, [isOpen, initialTarget, initialKeyId]);
+  }, [isOpen, initialTarget]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -93,19 +101,26 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hostname.trim() || !password || !keyId) return;
+    const newKey = keyId === NEW_KEY;
     setError(null);
     setPhase('running');
-    setCurrentStep('connect_password');
-    setStatusMessage('Инициализация подключения...');
+    setCurrentStep(newKey ? 'generate_key' : 'connect_password');
+    setStatusMessage(newKey ? 'Создание нового SSH-ключа...' : 'Инициализация подключения...');
     try {
-      await RunBootstrap({
+      const res = await RunBootstrap({
         hostname: hostname.trim(),
         port: Number(port) || 22,
         username: username.trim() || 'root',
         password,
-        key_id: keyId,
+        key_id: newKey ? '' : keyId,
+        new_key: newKey,
       });
       setPassword('');
+      if (newKey) {
+        setKeyId(res.key_id);
+        setCreatedKeyName(res.key_name);
+        onKeysChanged();
+      }
       setCurrentStep('done');
       setPhase('success');
       if (!serverName) setServerName(hostname.trim());
@@ -128,7 +143,9 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
     onClose();
   };
 
-  const currentStepIdx = currentStep ? STEPS.findIndex((s) => s.id === currentStep) : -1;
+  // Шаг создания ключа показываем, только если ключ создаётся (или уже создан).
+  const steps = keyId === NEW_KEY || createdKeyName ? STEPS : STEPS.filter((s) => s.id !== 'generate_key');
+  const currentStepIdx = currentStep ? steps.findIndex((s) => s.id === currentStep) : -1;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
@@ -175,9 +192,15 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
                 <div className="relative flex items-center">
                   <KeyRound className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-amber-500" />
                   <select value={keyId} onChange={(e) => setKeyId(e.target.value)} className="w-full rounded-lg border border-black/10 bg-black/[0.03] py-1.5 pl-8 pr-3 text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-neutral-800 dark:text-white">
+                    <option value={NEW_KEY}>Создать новый ключ (ed25519)</option>
                     {keys.map((k) => <option key={k.id} value={k.id}>{k.name} ({k.key_type})</option>)}
                   </select>
                 </div>
+                {keyId === NEW_KEY && (
+                  <p className="mt-1 text-[11px] text-neutral-500">
+                    Отдельный ключ для этого сервера. Сохранится в Key Vault только после успешной проверки входа по нему.
+                  </p>
+                )}
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={handleClose} className="rounded-lg px-3.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-black/5 dark:text-neutral-300 dark:hover:bg-white/10">Отмена</button>
@@ -192,7 +215,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
                 {username}@{hostname}:{port}
               </div>
               <ol className="space-y-2.5">
-                {STEPS.map((step, idx) => {
+                {steps.map((step, idx) => {
                   const isDone = phase === 'success' || (currentStepIdx > idx && !error);
                   const isActive = phase === 'running' && currentStepIdx === idx && !error;
                   const isFailed = Boolean(error) && currentStepIdx === idx;
@@ -236,6 +259,12 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
 
               {phase === 'success' && (
                 <div className="space-y-3 border-t border-black/10 pt-3.5 dark:border-white/10">
+                  {createdKeyName && (
+                    <p className="flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+                      <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                      Новый ключ «{createdKeyName}» сохранён в Key Vault.
+                    </p>
+                  )}
                   <div>
                     <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">Имя сервера</label>
                     <input type="text" value={serverName} onChange={(e) => setServerName(e.target.value)} className="w-full rounded-lg border border-black/10 bg-black/[0.03] px-3 py-1.5 text-sm outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />

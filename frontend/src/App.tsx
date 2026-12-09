@@ -70,7 +70,6 @@ export function App() {
   const [tunnelHostFilter, setTunnelHostFilter] = useState('');
   const [bootstrapOpen, setBootstrapOpen] = useState(false);
   const [bootstrapTarget, setBootstrapTarget] = useState<ParsedTarget | null>(null);
-  const [bootstrapKeyId, setBootstrapKeyId] = useState<string>('');
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [importCount, setImportCount] = useState<number | null>(null);
   const [hostDraft, setHostDraft] = useState<HostDraft | null>(null);
@@ -243,9 +242,8 @@ export function App() {
             keys={keys}
             onConnectHost={(id, mode) => connectHosts([id], mode)}
             onQuickConnect={(target, keyId, mode) => quickConnect(target, keyId, mode)}
-            onStartBootstrap={(target, keyId) => {
+            onStartBootstrap={(target) => {
               setBootstrapTarget(target);
-              setBootstrapKeyId(keyId);
               setBootstrapOpen(true);
             }}
           />
@@ -547,8 +545,8 @@ export function App() {
         keys={keys}
         groups={groups}
         initialTarget={bootstrapTarget}
-        initialKeyId={bootstrapKeyId}
         onClose={() => setBootstrapOpen(false)}
+        onKeysChanged={loadInitial}
         onSaveAndConnect={async (data) => {
           setBootstrapOpen(false);
           await saveAndConnectHost(data);

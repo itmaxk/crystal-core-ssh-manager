@@ -20,6 +20,9 @@ type BootstrapStep string
 const HostKeyConfirmTimeout = 2 * time.Minute
 
 const (
+	// StepGenerateKey выполняет вызывающий код до RunBootstrap, когда для
+	// сервера, на который есть только логин и пароль, создаётся новый ключ.
+	StepGenerateKey     BootstrapStep = "generate_key"
 	StepConnectPassword BootstrapStep = "connect_password"
 	StepDeployKey       BootstrapStep = "deploy_key"
 	StepVerifyKey       BootstrapStep = "verify_key"
@@ -49,6 +52,10 @@ type BootstrapRequest struct {
 type BootstrapResult struct {
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	KeyAlreadyPresent  bool   `json:"key_already_present"`
+	// KeyID и KeyName заполняет приложение: ключ из Key Vault, который
+	// установлен на сервер (в том числе только что созданный).
+	KeyID   string `json:"key_id"`
+	KeyName string `json:"key_name"`
 }
 
 func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, error) {
