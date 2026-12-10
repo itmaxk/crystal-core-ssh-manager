@@ -63,7 +63,10 @@ func RunCommand(ctx context.Context, req RunRequest) (*RunResult, error) {
 		User:            req.Username,
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: hostKeyCallback,
-		Timeout:         timeout,
+		// Тип ключа как в known_hosts: иначе клиент Go предпочтёт ECDSA и
+		// получит ложный «host key mismatch» на сервере с ключами ECDSA и ed25519.
+		HostKeyAlgorithms: knownHostKeyAlgorithms(addr),
+		Timeout:           timeout,
 	}, timeout)
 	if err != nil {
 		return nil, err

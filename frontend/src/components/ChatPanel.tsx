@@ -5,6 +5,8 @@ import {
 import { Host } from '../types/ssh';
 import { CHAT_LOCAL_HUB, ChatMessage, ChatState, ChatTransfer } from '../types/chat';
 import { isOwnMessage, useChatStore } from '../store/useChatStore';
+import { errorMessage, useSSHStore } from '../store/useSSHStore';
+import { ReconnectChat } from '../../wailsjs/go/app/App';
 
 interface Props {
   hosts: Host[];
@@ -97,10 +99,11 @@ export const ChatPanel: React.FC<Props> = ({ hosts, dropActive }) => {
 
 function ChatHeader({ state, settingsOpen, onToggleSettings }: { state: ChatState; settingsOpen: boolean; onToggleSettings: () => void }) {
   const { status } = state;
-  const dot = status.state === 'online' ? 'bg-emerald-500' : status.state === 'off' ? 'bg-neutral-400' : 'bg-amber-500';
+  const stopped = status.state === 'error';
+  const dot = status.state === 'online' ? 'bg-emerald-500' : status.state === 'off' ? 'bg-neutral-400' : stopped ? 'bg-red-500' : 'bg-amber-500';
   const label = status.state === 'online' ? 'на связи'
     : status.state === 'connecting' ? 'подключение…'
-      : status.state === 'off' ? 'отключён' : 'переподключение…';
+      : status.state === 'off' ? 'отключён' : stopped ? 'остановлен' : 'переподключение…';
   return (
     <div className="shrink-0 border-b border-black/10 px-5 py-2.5 dark:border-white/10">
       <div className="flex items-center justify-between gap-3">
@@ -123,7 +126,20 @@ function ChatHeader({ state, settingsOpen, onToggleSettings }: { state: ChatStat
         </button>
       </div>
       {status.error && status.state !== 'online' && (
-        <p className="mt-1 truncate text-[11px] text-amber-700 dark:text-amber-400" title={status.error}>{status.error}</p>
+        stopped ? (
+          <div className="mt-1.5 flex items-start justify-between gap-3">
+            <p className="text-[11px] leading-relaxed text-red-700 dark:text-red-400">{status.error}</p>
+            <button
+              type="button"
+              onClick={() => { ReconnectChat().catch((err) => useSSHStore.getState().notify('error', `Чат: ${errorMessage(err)}`)); }}
+              className="shrink-0 rounded-md bg-black/5 px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-black/10 dark:bg-white/10 dark:text-neutral-200 dark:hover:bg-white/15"
+            >
+              Подключить снова
+            </button>
+          </div>
+        ) : (
+          <p className="mt-1 truncate text-[11px] text-amber-700 dark:text-amber-400" title={status.error}>{status.error}</p>
+        )
       )}
     </div>
   );

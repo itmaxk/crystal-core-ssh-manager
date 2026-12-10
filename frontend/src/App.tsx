@@ -28,6 +28,7 @@ import { SecretClipStatus } from './components/SecretCopy';
 import { SidebarUpdateBadge, UpdateCard } from './components/Updater';
 import { useUpdateStore } from './store/useUpdateStore';
 import { VPS_SETUP_SCRIPT, VpsSetupDialog } from './components/VpsSetupDialog';
+import { TransferKeyDialog } from './components/TransferKeyDialog';
 import { AppInstallDialog } from './components/AppInstallDialog';
 import { HostDraft, ParsedTarget } from './types/ssh';
 import { useEscape } from './hooks/useEscape';
@@ -93,6 +94,8 @@ export function App() {
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [vpsSetupHostId, setVpsSetupHostId] = useState<string | null>(null);
   const vpsSetupHost = vpsSetupHostId ? hosts.find((h) => h.id === vpsSetupHostId) : undefined;
+  const [transferHostId, setTransferHostId] = useState<string | null>(null);
+  const transferHost = transferHostId ? hosts.find((h) => h.id === transferHostId) : undefined;
   const [appInstallHostId, setAppInstallHostId] = useState<string | null>(null);
   const appInstallHost = appInstallHostId ? hosts.find((h) => h.id === appInstallHostId) : undefined;
   const [trayAvailable, setTrayAvailable] = useState(false);
@@ -420,6 +423,7 @@ export function App() {
                     onOpenTunnels={(id) => { setTunnelHostFilter(id); setActiveSection('tunnels'); }}
                     onEdit={() => setHostDraft(hostToDraft(host))}
                     onBootstrap={host.jump_host_id ? undefined : (id) => setBootstrap({ hostId: id })}
+                    onTransferKey={host.key_id && !host.jump_host_id ? setTransferHostId : undefined}
                     onVpsSetup={setVpsSetupHostId}
                     onAppInstall={setAppInstallHostId}
                     onOpenRDP={openRDP}
@@ -504,6 +508,19 @@ export function App() {
           onPick={(code, locked) => {
             void setHostCountry(countryHost.id, code, locked);
             setCountryHostId(null);
+          }}
+        />
+      )}
+
+      {transferHost && (
+        <TransferKeyDialog
+          host={transferHost}
+          keyName={transferHost.key_id ? keyNameMap[transferHost.key_id] : undefined}
+          onClose={() => setTransferHostId(null)}
+          onDone={async (message) => {
+            setTransferHostId(null);
+            notify('info', message);
+            await loadInitial();
           }}
         />
       )}

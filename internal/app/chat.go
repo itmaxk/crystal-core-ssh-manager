@@ -153,6 +153,12 @@ func (a *App) startHubLocked(connect chat.Connector) {
 		OnMessages: func(msgs []chat.Message) { a.emit("chat:messages", msgs) },
 		OnStatus:   func(st chat.Status) { a.emit("chat:status", st) },
 		Logf:       a.warnf,
+		PermanentError: func(err error) string {
+			if sshsvc.IsPermanentDialError(err) {
+				return sshsvc.ExplainPermanentDialError(err)
+			}
+			return ""
+		},
 	})
 	hub.Start(a.bgCtx)
 	a.chatHub = hub
@@ -194,6 +200,21 @@ func (a *App) restartChatIfHub(hostID string) {
 		a.chatErr = err.Error()
 		a.emit("chat:status", chat.Status{State: "reconnecting", Error: err.Error()})
 	}
+}
+
+// ReconnectChat перезапускает подключение к серверу чата — после остановки
+// на ошибке, которую повтор не исправит (отказ в ключе, смена ключа хоста).
+func (a *App) ReconnectChat() error {
+	a.chatMu.Lock()
+	defer a.chatMu.Unlock()
+	if a.chatCfg.HubHostID == "" {
+		return errors.New("чат не настроен")
+	}
+	if err := a.startChatLocked(); err != nil {
+		a.chatErr = err.Error()
+		return err
+	}
+	return nil
 }
 
 // disableChatIfHub отключает чат, если удалили его сервер.

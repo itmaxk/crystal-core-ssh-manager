@@ -56,10 +56,14 @@ type TunnelConfig struct {
 }
 
 type runningTunnel struct {
-	cancel      context.CancelFunc
-	state       TunnelState // защищено TunnelManager.mu
-	lastError   string      // защищено TunnelManager.mu
-	stopped     bool        // защищено TunnelManager.mu
+	cancel    context.CancelFunc
+	state     TunnelState // защищено TunnelManager.mu
+	lastError string      // защищено TunnelManager.mu
+	stopped   bool        // защищено TunnelManager.mu
+	// parked: цикл завершился на ошибке, которую повтор не исправит
+	// (IsPermanentDialError). Запись остаётся, чтобы показывать ошибку и
+	// перезапускаться при смене параметров сервера; Start её заменяет.
+	parked      bool // защищено TunnelManager.mu
 	activeConns atomic.Int64
 }
 
@@ -86,9 +90,12 @@ func (m *TunnelManager) Start(cfg TunnelConfig) error {
 	}
 
 	m.mu.Lock()
-	if _, exists := m.tunnels[cfg.ID]; exists {
-		m.mu.Unlock()
-		return fmt.Errorf("tunnel %s is already running", cfg.ID)
+	if old, exists := m.tunnels[cfg.ID]; exists {
+		if !old.parked {
+			m.mu.Unlock()
+			return fmt.Errorf("tunnel %s is already running", cfg.ID)
+		}
+		delete(m.tunnels, cfg.ID)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -167,6 +174,10 @@ func (m *TunnelManager) runLoop(ctx context.Context, cfg TunnelConfig, signer ss
 		client, err := dialSSHContext(ctx, sshAddr, sshCfg, sshCfg.Timeout)
 		if err != nil {
 			if ctx.Err() != nil {
+				return
+			}
+			if IsPermanentDialError(err) {
+				m.park(cfg.ID, rt, ExplainPermanentDialError(err))
 				return
 			}
 			m.setState(cfg.ID, rt, StateReconnecting, err.Error())
@@ -409,6 +420,21 @@ func (m *TunnelManager) setState(id string, rt *runningTunnel, state TunnelState
 	rt.state = state
 	rt.lastError = errMsg
 	m.mu.Unlock()
+	m.emit(id, rt)
+}
+
+// park переводит туннель в ошибку без повторов (см. runningTunnel.parked).
+func (m *TunnelManager) park(id string, rt *runningTunnel, errMsg string) {
+	m.mu.Lock()
+	if rt.stopped {
+		m.mu.Unlock()
+		return
+	}
+	rt.parked = true
+	rt.state = StateError
+	rt.lastError = errMsg
+	m.mu.Unlock()
+	rt.cancel()
 	m.emit(id, rt)
 }
 

@@ -186,6 +186,10 @@ export function PreviewImportSSHConfig() {
   return window['go']['app']['App']['PreviewImportSSHConfig']();
 }
 
+export function ReconnectChat() {
+  return window['go']['app']['App']['ReconnectChat']();
+}
+
 export function RefreshHostsStatus() {
   return window['go']['app']['App']['RefreshHostsStatus']();
 }
@@ -256,6 +260,10 @@ export function StopTunnel(arg1) {
 
 export function SyncSSHConfig() {
   return window['go']['app']['App']['SyncSSHConfig']();
+}
+
+export function TransferKeyToUser(arg1) {
+  return window['go']['app']['App']['TransferKeyToUser'](arg1);
 }
 
 export function TrayAvailable() {

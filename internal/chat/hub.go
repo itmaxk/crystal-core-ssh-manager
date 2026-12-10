@@ -62,6 +62,10 @@ type HubConfig struct {
 	OnMessages   func([]Message)
 	OnStatus     func(Status)
 	Logf         func(format string, args ...any)
+	// PermanentError: непустой текст — ошибку подключения повтор не
+	// исправит; hub переходит в состояние "error" с этим текстом и больше не
+	// переподключается (до перезапуска).
+	PermanentError func(error) string
 }
 
 // Hub держит подключение к общему серверу и кэш последних сообщений.
@@ -154,6 +158,14 @@ func (h *Hub) run(ctx context.Context) {
 		online, err := h.session(ctx)
 		if ctx.Err() != nil {
 			return
+		}
+		// Отказ в ключе и подобное повтор не исправит, а частые повторы
+		// fail2ban сочтёт перебором: останавливаемся до перезапуска чата.
+		if err != nil && h.cfg.PermanentError != nil {
+			if msg := h.cfg.PermanentError(err); msg != "" {
+				h.setStatus("error", errors.New(msg))
+				return
+			}
 		}
 		if online {
 			backoff = 2 * time.Second

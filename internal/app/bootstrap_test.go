@@ -17,7 +17,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -26,15 +28,45 @@ import (
 )
 
 // testSSHServer — минимальный SSH-сервер: вход по паролю или по ключам из
-// authorized_keys в home, exec-запросы выполняются локальным sh с HOME=home.
+// authorized_keys в домашней папке пользователя, exec-запросы выполняются
+// локальным sh с HOME этой папки. home — папка root; другие пользователи
+// существуют, если есть папка users/<имя>. su, sudo и id подменены
+// скриптами из fakeBin (см. writeFakeAdminTools).
 type testSSHServer struct {
-	addr string
-	home string
+	addr  string
+	home  string
+	users string
+	bin   string
+	// sudoPassword: пустой — sudo без пароля; "-" — sudo запрещён.
+	sudoPassword string
+	// Счётчики проверок, которые сервер видит как попытки входа.
+	passwordChecks, kiChecks, conns atomic.Int32
+}
+
+func (s *testSSHServer) homeFor(user string) string {
+	if user == "root" {
+		return s.home
+	}
+	return filepath.Join(s.users, user)
 }
 
 func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 	t.Helper()
-	srv := &testSSHServer{home: t.TempDir()}
+	return startTestSSHServerOpts(t, password, kiOff)
+}
+
+// Как сервер принимает пароль через keyboard-interactive (sshd с PAM).
+type kiMode int
+
+const (
+	kiOff  kiMode = iota
+	kiAlso        // и password, и keyboard-interactive
+	kiOnly        // только keyboard-interactive, password выключен
+)
+
+func startTestSSHServerOpts(t *testing.T, password string, ki kiMode) *testSSHServer {
+	t.Helper()
+	srv := &testSSHServer{home: t.TempDir(), users: t.TempDir(), bin: writeFakeAdminTools(t)}
 
 	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -45,8 +77,8 @@ func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 		t.Fatal(err)
 	}
 	cfg := &ssh.ServerConfig{
-		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			data, _ := os.ReadFile(filepath.Join(srv.home, ".ssh", "authorized_keys"))
+		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			data, _ := os.ReadFile(filepath.Join(srv.homeFor(meta.User()), ".ssh", "authorized_keys"))
 			for len(data) > 0 {
 				pub, _, _, rest, err := ssh.ParseAuthorizedKey(data)
 				if err != nil {
@@ -61,9 +93,23 @@ func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 		},
 	}
 	// Пустой password — сервер с выключенным входом по паролю.
-	if password != "" {
+	if password != "" && ki != kiOnly {
 		cfg.PasswordCallback = func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+			srv.passwordChecks.Add(1)
 			if string(p) == password {
+				return nil, nil
+			}
+			return nil, errors.New("wrong password")
+		}
+	}
+	if ki != kiOff {
+		cfg.KeyboardInteractiveCallback = func(_ ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			answers, err := challenge("", "", []string{"Password: "}, []bool{false})
+			if err != nil {
+				return nil, err
+			}
+			srv.kiChecks.Add(1)
+			if len(answers) == 1 && answers[0] == password {
 				return nil, nil
 			}
 			return nil, errors.New("wrong password")
@@ -100,6 +146,7 @@ func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 			if err != nil {
 				return
 			}
+			srv.conns.Add(1)
 			go srv.serve(conn, cfg)
 		}
 	}()
@@ -108,10 +155,11 @@ func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 
 func (s *testSSHServer) serve(conn net.Conn, cfg *ssh.ServerConfig) {
 	defer conn.Close()
-	_, chans, reqs, err := ssh.NewServerConn(conn, cfg)
+	sconn, chans, reqs, err := ssh.NewServerConn(conn, cfg)
 	if err != nil {
 		return
 	}
+	user := sconn.User()
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
 		if nc.ChannelType() != "session" {
@@ -122,11 +170,11 @@ func (s *testSSHServer) serve(conn net.Conn, cfg *ssh.ServerConfig) {
 		if err != nil {
 			continue
 		}
-		go s.session(ch, chReqs)
+		go s.session(user, ch, chReqs)
 	}
 }
 
-func (s *testSSHServer) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
+func (s *testSSHServer) session(user string, ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer ch.Close()
 	for req := range reqs {
 		if req.Type != "exec" || len(req.Payload) < 4 {
@@ -138,7 +186,12 @@ func (s *testSSHServer) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 		_ = req.Reply(true, nil)
 
 		cmd := exec.Command("sh", "-c", command)
-		cmd.Env = append(os.Environ(), "HOME="+s.home)
+		cmd.Env = append(os.Environ(),
+			"HOME="+s.homeFor(user),
+			"PATH="+s.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"FAKE_USERS="+s.users,
+			"FAKE_SUDO_PASSWORD="+s.sudoPassword,
+		)
 		cmd.Stdin = ch
 		cmd.Stdout = ch
 		cmd.Stderr = ch.Stderr()
@@ -364,5 +417,162 @@ func TestBootstrapPasswordAuthDisabled(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "PasswordAuthentication") {
 		t.Errorf("hint lacks PasswordAuthentication:\n%s", err)
+	}
+}
+
+// writeFakeAdminTools пишет su, sudo и id, которые ведут себя как настоящие
+// в том объёме, что нужен переносу ключа, но без смены пользователя ОС.
+func writeFakeAdminTools(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	tools := map[string]string{
+		// su -s /bin/sh USER -c CMD
+		"su": `#!/bin/sh
+[ "$1" = "-s" ] && shift 2
+u="$1"; shift
+[ "$1" = "-c" ] || exit 2
+HOME="$FAKE_USERS/$u" exec /bin/sh -c "$2"
+`,
+		// id -u USER
+		"id": `#!/bin/sh
+[ -d "$FAKE_USERS/$2" ] && { echo 1000; exit 0; }
+echo "id: '$2': no such user" >&2; exit 1
+`,
+		// sudo -n CMD... | sudo -S -p '' CMD...
+		"sudo": `#!/bin/sh
+if [ "$FAKE_SUDO_PASSWORD" = "-" ]; then echo "user is not in the sudoers file." >&2; exit 1; fi
+case "$1" in
+-n) shift
+	if [ -n "$FAKE_SUDO_PASSWORD" ]; then echo "sudo: a password is required" >&2; exit 1; fi ;;
+-S) shift 3
+	if [ -n "$FAKE_SUDO_PASSWORD" ]; then
+		IFS= read -r pw
+		if [ "$pw" != "$FAKE_SUDO_PASSWORD" ]; then echo "sudo: 1 incorrect password attempt" >&2; exit 1; fi
+	fi ;;
+esac
+exec "$@"
+`,
+	}
+	for name, body := range tools {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// Неверный пароль — одна неудача в логе сервера, а не две (password и
+// keyboard-interactive): fail2ban не банит вдвое быстрее.
+func TestBootstrapOneAttemptPerPassword(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test server runs POSIX sh")
+	}
+	t.Setenv("HOME", t.TempDir())
+	a := newTestApp(t)
+	srv := startTestSSHServerOpts(t, "secret", kiAlso)
+
+	_, err := a.RunBootstrap(bootstrapInput(srv, "wrong"))
+	if !errors.Is(err, sshsvc.ErrPasswordRejected) {
+		t.Fatalf("err = %v, want ErrPasswordRejected", err)
+	}
+	if !strings.Contains(err.Error(), "fail2ban") {
+		t.Errorf("hint must warn about fail2ban:\n%s", err)
+	}
+	if p, ki := srv.passwordChecks.Load(), srv.kiChecks.Load(); p != 1 || ki != 0 {
+		t.Fatalf("server saw %d password and %d keyboard-interactive checks, want 1 and 0", p, ki)
+	}
+
+	// Верный пароль по-прежнему проходит.
+	if _, err := a.RunBootstrap(bootstrapInput(srv, "secret")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Сервер принимает пароль только через keyboard-interactive (PAM):
+// Bootstrap отвечает им.
+func TestBootstrapKeyboardInteractiveOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test server runs POSIX sh")
+	}
+	t.Setenv("HOME", t.TempDir())
+	a := newTestApp(t)
+	srv := startTestSSHServerOpts(t, "secret", kiOnly)
+
+	if _, err := a.RunBootstrap(bootstrapInput(srv, "wrong")); !errors.Is(err, sshsvc.ErrPasswordRejected) {
+		t.Fatalf("wrong KI password: err = %v, want ErrPasswordRejected", err)
+	}
+	if ki := srv.kiChecks.Load(); ki != 1 {
+		t.Fatalf("keyboard-interactive checks = %d, want 1", ki)
+	}
+	if _, err := a.RunBootstrap(bootstrapInput(srv, "secret")); err != nil {
+		t.Fatalf("right KI password: %v", err)
+	}
+}
+
+// Туннель, которому сервер отказал в ключе, не переподключается каждые
+// несколько секунд, а останавливается с объяснением; Start запускает снова.
+func TestTunnelStopsWhenKeyRejected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test server runs POSIX sh")
+	}
+	t.Setenv("HOME", t.TempDir())
+	srv := startTestSSHServer(t, "secret") // ключа в authorized_keys нет
+
+	gen, err := crypto.GenerateEd25519("t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := make(chan sshsvc.TunnelStatus, 64)
+	m := sshsvc.NewTunnelManager(func(st sshsvc.TunnelStatus) { statuses <- st })
+	t.Cleanup(m.StopAll)
+	host, portStr, _ := net.SplitHostPort(srv.addr)
+	port, _ := strconv.Atoi(portStr)
+	cfg := func() sshsvc.TunnelConfig {
+		return sshsvc.TunnelConfig{
+			ID: "t1", Direction: sshsvc.DirectionLocal, LocalAddr: "127.0.0.1:0", RemoteAddr: "127.0.0.1:1",
+			Hostname: host, Port: port, Username: "root",
+			PrivateKeyPEM: append([]byte(nil), gen.PrivateKeyPEM...),
+		}
+	}
+	waitError := func() sshsvc.TunnelStatus {
+		t.Helper()
+		timeout := time.After(10 * time.Second)
+		for {
+			select {
+			case st := <-statuses:
+				if st.State == sshsvc.StateError {
+					return st
+				}
+				if st.State == sshsvc.StateReconnecting {
+					t.Fatalf("tunnel retries a rejected key: %+v", st)
+				}
+			case <-timeout:
+				t.Fatal("timeout waiting for tunnel error")
+			}
+		}
+	}
+
+	if err := m.Start(cfg()); err != nil {
+		t.Fatal(err)
+	}
+	st := waitError()
+	if !strings.Contains(st.LastError, "fail2ban") {
+		t.Errorf("error must explain why retries stopped: %q", st.LastError)
+	}
+	time.Sleep(2500 * time.Millisecond) // больше первого backoff (2 с)
+	if n := srv.conns.Load(); n != 1 {
+		t.Fatalf("server saw %d connections, want 1", n)
+	}
+	if !m.IsRunning("t1") {
+		t.Fatal("parked tunnel must stay listed so host changes restart it")
+	}
+
+	// Ручной запуск после исправления — снова одна попытка.
+	if err := m.Start(cfg()); err != nil {
+		t.Fatalf("restart of a parked tunnel: %v", err)
+	}
+	waitError()
+	if n := srv.conns.Load(); n != 2 {
+		t.Fatalf("server saw %d connections after restart, want 2", n)
 	}
 }

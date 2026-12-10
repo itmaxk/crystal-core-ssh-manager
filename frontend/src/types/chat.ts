@@ -11,7 +11,8 @@ export interface ChatMessage {
   size?: number;
 }
 
-export type ChatConnState = 'off' | 'connecting' | 'online' | 'reconnecting';
+/** error — подключение остановлено без повторов (сервер отклонил ключ и т.п.). */
+export type ChatConnState = 'off' | 'connecting' | 'online' | 'reconnecting' | 'error';
 
 export interface ChatStatus {
   state: ChatConnState | string;

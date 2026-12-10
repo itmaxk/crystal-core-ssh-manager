@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AppWindow, ArrowLeftRight, KeyRound, KeySquare, Loader2, Monitor, Pencil, Pin, Play, Rocket, Trash2, Upload } from 'lucide-react';
+import { AppWindow, ArrowLeftRight, KeyRound, KeySquare, Loader2, UserPlus, Monitor, Pencil, Pin, Play, Rocket, Trash2, Upload } from 'lucide-react';
 import { Host, TunnelSummary } from '../types/ssh';
 import { isRDPTunnel, portOf } from './TunnelManager';
 import { CountryFlag } from './CountryFlag';
@@ -23,6 +23,8 @@ interface HostCardProps {
   onEdit?: (hostId: string) => void;
   /** One-Click Bootstrap: установить ключ по паролю и привязать к серверу. */
   onBootstrap?: (hostId: string) => void;
+  /** Перенести ключ сервера другому пользователю (перед закрытием root). */
+  onTransferKey?: (hostId: string) => void;
   onVpsSetup?: (hostId: string) => void;
   onAppInstall?: (hostId: string) => void;
   onOpenRDP?: (tunnelId: string) => Promise<void>;
@@ -47,6 +49,7 @@ export const HostCard: React.FC<HostCardProps> = ({
   onOpenTunnels,
   onEdit,
   onBootstrap,
+  onTransferKey,
   onVpsSetup,
   onAppInstall,
   onOpenRDP,
@@ -221,6 +224,18 @@ export const HostCard: React.FC<HostCardProps> = ({
             className="rounded-md px-1.5 py-1 text-neutral-400 opacity-0 transition hover:bg-black/5 hover:text-neutral-700 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-neutral-200"
           >
             <KeySquare className="h-3 w-3" />
+          </button>
+        )}
+        {onTransferKey && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onTransferKey(host.id); }}
+            onDoubleClick={(e) => e.stopPropagation()}
+            title="Перенести ключ другому пользователю"
+            aria-label="Перенести ключ другому пользователю"
+            className="rounded-md px-1.5 py-1 text-neutral-400 opacity-0 transition hover:bg-black/5 hover:text-neutral-700 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-neutral-200"
+          >
+            <UserPlus className="h-3 w-3" />
           </button>
         )}
         {onVpsSetup && (

@@ -1019,6 +1019,70 @@ func (a *App) RunBootstrap(in BootstrapInput) (*sshsvc.BootstrapResult, error) {
 	return res, nil
 }
 
+// --- Перенос ключа другому пользователю ---
+
+type TransferKeyInput struct {
+	HostID       string `json:"host_id"`
+	TargetUser   string `json:"target_user"`
+	SudoPassword string `json:"sudo_password"`
+	// SwitchHost: после переноса сервер в списке входит под TargetUser.
+	SwitchHost bool `json:"switch_host"`
+}
+
+type TransferKeyOutput struct {
+	KeyAlreadyPresent bool     `json:"key_already_present"`
+	Host              *db.Host `json:"host"`
+}
+
+// TransferKeyToUser ставит ключ сервера пользователю TargetUser (вход
+// текущим пользователем по ключу, запись от root или через sudo, проверка
+// входа под TargetUser) и, если просили, переключает сервер на него.
+func (a *App) TransferKeyToUser(in TransferKeyInput) (*TransferKeyOutput, error) {
+	sudoPassword := []byte(in.SudoPassword)
+	defer crypto.ZeroBytes(sudoPassword)
+
+	host, privPEM, passphrase, err := a.hostWithKey(in.HostID)
+	if err != nil {
+		return nil, err
+	}
+	defer crypto.ZeroBytes(privPEM)
+	defer crypto.ZeroBytes(passphrase)
+	if host.JumpHostID != nil && *host.JumpHostID != "" {
+		return nil, errors.New("для серверов за jump-хостом перенос ключа не поддерживается")
+	}
+	k, err := a.store.Keys.GetByID(a.ctx, *host.KeyID)
+	if err != nil {
+		return nil, err
+	}
+
+	target := strings.TrimSpace(in.TargetUser)
+	res, err := sshsvc.TransferKey(a.ctx, sshsvc.TransferKeyRequest{
+		Hostname:      host.Hostname,
+		Port:          host.Port,
+		Username:      host.Username,
+		TargetUser:    target,
+		PublicKey:     k.PublicKey,
+		PrivateKeyPEM: privPEM,
+		Passphrase:    passphrase,
+		SudoPassword:  sudoPassword,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	out := &TransferKeyOutput{KeyAlreadyPresent: res.KeyAlreadyPresent, Host: host}
+	if in.SwitchHost {
+		h := *host
+		h.Username = target
+		saved, err := a.saveHost(h, false)
+		if err != nil {
+			return nil, fmt.Errorf("ключ перенесён, но сервер не переключён на «%s»: %w", target, err)
+		}
+		out.Host = saved
+	}
+	return out, nil
+}
+
 // CancelBootstrap прерывает текущий Bootstrap (закрытие модального окна).
 func (a *App) CancelBootstrap() {
 	a.bootstrapMu.Lock()

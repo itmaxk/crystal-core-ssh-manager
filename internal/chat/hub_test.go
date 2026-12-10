@@ -2,9 +2,11 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -150,5 +152,28 @@ func TestHubSendOffline(t *testing.T) {
 	h := NewHub(HubConfig{Connect: LocalConnector(t.TempDir())})
 	if _, err := h.Send(Message{From: "x", Kind: KindHuman, Text: "y"}); err != ErrOffline {
 		t.Fatalf("expected ErrOffline, got %v", err)
+	}
+}
+
+// Ошибку, которую повтор не исправит (отказ в ключе), hub не повторяет:
+// частые повторы fail2ban считает перебором.
+func TestHubStopsOnPermanentError(t *testing.T) {
+	var calls atomic.Int32
+	h := NewHub(HubConfig{
+		Connect: func(context.Context) (Conn, error) {
+			calls.Add(1)
+			return nil, errors.New("ssh: unable to authenticate")
+		},
+		PermanentError: func(err error) string { return "остановлено: " + err.Error() },
+	})
+	h.Start(context.Background())
+	t.Cleanup(h.Stop)
+	waitFor(t, func() bool { return h.Status().State == "error" })
+	time.Sleep(2500 * time.Millisecond) // больше первого backoff (2 с)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("connect called %d times, want 1", n)
+	}
+	if st := h.Status(); st.Error != "остановлено: ssh: unable to authenticate" {
+		t.Fatalf("status = %+v", st)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -105,11 +106,23 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 
 	emit(StepConnectPassword, "Подключение к серверу и проверка отпечатка хоста...")
 
+	// Одна попытка на пароль: если сервер принимает и password, и
+	// keyboard-interactive, клиент Go после отказа в password повторил бы тот
+	// же пароль через keyboard-interactive — вторая неудача в логе, и fail2ban
+	// забанит вдвое быстрее. keyboard-interactive отвечаем паролем, только если
+	// password сервер не предлагал.
+	var passwordTried atomic.Bool
 	passCfg := &ssh.ClientConfig{
 		User: req.Username,
 		Auth: []ssh.AuthMethod{
-			ssh.Password(string(req.Password)),
+			ssh.PasswordCallback(func() (string, error) {
+				passwordTried.Store(true)
+				return string(req.Password), nil
+			}),
 			ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) ([]string, error) {
+				if passwordTried.Load() {
+					return nil, errPasswordAlreadyRejected
+				}
 				answers := make([]string, len(questions))
 				for i := range questions {
 					answers[i] = string(req.Password)
@@ -218,6 +231,10 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 	}, nil
 }
 
+// errPasswordAlreadyRejected прерывает keyboard-interactive после отказа
+// в том же пароле через password.
+var errPasswordAlreadyRejected = errors.New("ssh: password rejected, keyboard-interactive skipped")
+
 var (
 	// ErrPasswordRejected — сервер принимает вход по паролю, но этот пароль
 	// для этого пользователя не подошёл.
@@ -250,7 +267,8 @@ func (e *bootstrapAuthError) Unwrap() error { return e.cause }
 // пробует только методы, которые сервер предложил.
 func explainPasswordAuthError(err error, username string) error {
 	msg := err.Error()
-	if !strings.Contains(msg, "unable to authenticate") {
+	rejectedTwice := errors.Is(err, errPasswordAlreadyRejected)
+	if !rejectedTwice && !strings.Contains(msg, "unable to authenticate") {
 		return nil
 	}
 	attempted := msg
@@ -260,7 +278,7 @@ func explainPasswordAuthError(err error, username string) error {
 			attempted = attempted[:j]
 		}
 	}
-	passwordTried := strings.Contains(attempted, "password") || strings.Contains(attempted, "keyboard-interactive")
+	passwordTried := rejectedTwice || strings.Contains(attempted, "password") || strings.Contains(attempted, "keyboard-interactive")
 
 	if !passwordTried {
 		return &bootstrapAuthError{
@@ -287,7 +305,10 @@ func explainPasswordAuthError(err error, username string) error {
 	} else {
 		lines = append(lines, "• Проверьте, что пользователь существует на сервере и ему разрешён вход по SSH (AllowUsers, AllowGroups).")
 	}
-	lines = append(lines, "• Проверьте имя пользователя и что при вставке в конец пароля не попал пробел: нажмите на глаз в поле пароля.")
+	lines = append(lines,
+		"• Проверьте имя пользователя и что при вставке в конец пароля не попал пробел: нажмите на глаз в поле пароля.",
+		"• Не перебирайте пароли: если на сервере есть fail2ban (его ставит VPS Setup), после 5 неудачных попыток за 10 минут ваш IP заблокируют на час. Снять бан можно в веб-консоли хостера: fail2ban-client set sshd unbanip <ваш IP>.",
+	)
 	return &bootstrapAuthError{kind: ErrPasswordRejected, lines: lines, cause: err}
 }
 
