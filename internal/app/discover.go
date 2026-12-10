@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strconv"
 	"strings"
 	"time"
 
+	"ssh-launcher/internal/db"
 	sshsvc "ssh-launcher/internal/ssh"
 )
 
@@ -102,7 +104,11 @@ func suggestLocalPort(remotePort int, rdp bool, taken map[int]bool, free func(in
 	var candidates []int
 	switch {
 	case rdp:
-		candidates = []int{13389, 23389}
+		// 13389, 13390, … — чтобы RDP-туннели к разным серверам не делили порт.
+		for p := 13389; p < 13400; p++ {
+			candidates = append(candidates, p)
+		}
+		candidates = append(candidates, 23389)
 	case remotePort < 1024:
 		candidates = []int{remotePort + 10000}
 	default:
@@ -137,4 +143,77 @@ func portOfAddr(addr string) int {
 	}
 	n, _ := strconv.Atoi(p)
 	return n
+}
+
+// listeningTunnelPorts — локальные порты, которые слушают туннели L и D
+// (кроме excludeID): порт → имя туннеля. У R локальный адрес — назначение,
+// а не прослушиваемый порт.
+func (a *App) listeningTunnelPorts(excludeID string) (map[int]db.Tunnel, error) {
+	all, err := a.store.Tunnels.ListAll(a.ctx)
+	if err != nil {
+		return nil, err
+	}
+	ports := map[int]db.Tunnel{}
+	for _, t := range all {
+		if t.ID == excludeID || (t.Direction != "L" && t.Direction != "D") {
+			continue
+		}
+		if p := portOfAddr(t.LocalAddr); p > 0 {
+			if _, dup := ports[p]; !dup {
+				ports[p] = t
+			}
+		}
+	}
+	return ports, nil
+}
+
+// SuggestTunnelLocalPort подбирает свободный локальный порт для туннеля к
+// remoteAddr: не занятый другими туннелями (кроме excludeID) и программами
+// на этом компьютере. RDP (порт 3389) — 13389, 13390, …
+func (a *App) SuggestTunnelLocalPort(remoteAddr, excludeID string) (int, error) {
+	if err := a.ready(); err != nil {
+		return 0, err
+	}
+	used, err := a.listeningTunnelPorts(excludeID)
+	if err != nil {
+		return 0, err
+	}
+	taken := map[int]bool{}
+	for p := range used {
+		taken[p] = true
+	}
+	remote := portOfAddr(remoteAddr)
+	port := suggestLocalPort(remote, remote == 3389, taken, localPortFree)
+	if port == 0 {
+		return 0, errors.New("не нашлось свободного локального порта")
+	}
+	return port, nil
+}
+
+// ReassignTunnelLocalPort переносит туннель на свободный локальный порт
+// (адрес прослушивания, например 0.0.0.0, сохраняется).
+func (a *App) ReassignTunnelLocalPort(tunnelID string) (*db.Tunnel, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
+	t, err := a.store.Tunnels.GetByID(a.ctx, tunnelID)
+	if err != nil {
+		return nil, err
+	}
+	port, err := a.SuggestTunnelLocalPort(t.RemoteAddr, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	t.LocalAddr = withPort(t.LocalAddr, port)
+	return a.SaveTunnel(*t)
+}
+
+// withPort меняет порт в "13389", ":13389" или "0.0.0.0:13389".
+func withPort(addr string, port int) string {
+	p := strconv.Itoa(port)
+	addr = strings.TrimSpace(addr)
+	if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
+		return net.JoinHostPort(host, p)
+	}
+	return p
 }

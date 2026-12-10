@@ -98,6 +98,8 @@ export function PickBackupFile():Promise<string>;
 
 export function PreviewImportSSHConfig():Promise<Array<ssh.ImportedHost>>;
 
+export function ReassignTunnelLocalPort(arg1:string):Promise<db.Tunnel>;
+
 export function ReconnectChat():Promise<void>;
 
 export function RefreshHostsStatus():Promise<void>;
@@ -133,6 +135,8 @@ export function SetupAgentUser(arg1:app.AgentSetupInput):Promise<app.AgentSetupR
 export function StartTunnel(arg1:string,arg2:string):Promise<void>;
 
 export function StopTunnel(arg1:string):Promise<void>;
+
+export function SuggestTunnelLocalPort(arg1:string,arg2:string):Promise<number>;
 
 export function SyncSSHConfig():Promise<void>;
 

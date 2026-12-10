@@ -1176,6 +1176,7 @@ func (a *App) SaveTunnel(t db.Tunnel) (*db.Tunnel, error) {
 		return nil, fmt.Errorf("invalid tunnel direction %q", t.Direction)
 	}
 
+	prevPort := 0 // локальный порт, который туннель слушал до правки
 	if t.ID != "" {
 		// host_id существующего туннеля не меняется (Upsert его не обновляет).
 		existing, err := a.store.Tunnels.GetByID(a.ctx, t.ID)
@@ -1183,8 +1184,31 @@ func (a *App) SaveTunnel(t db.Tunnel) (*db.Tunnel, error) {
 			return nil, fmt.Errorf("load tunnel: %w", err)
 		}
 		t.HostID = existing.HostID
+		if existing.Direction == "L" || existing.Direction == "D" {
+			prevPort = portOfAddr(existing.LocalAddr)
+		}
 	} else if _, err := a.store.Hosts.GetByID(a.ctx, t.HostID); err != nil {
 		return nil, fmt.Errorf("load host: %w", err)
+	}
+
+	// Два туннеля на одном локальном порте одновременно не запустятся.
+	// Проверяем новые туннели и смену порта: запись, уже делящую порт (из
+	// старой версии), можно сохранить, например поменяв пароль RDP.
+	if (t.Direction == "L" || t.Direction == "D") && (prevPort == 0 || prevPort != portOfAddr(t.LocalAddr)) {
+		used, err := a.listeningTunnelPorts(t.ID)
+		if err != nil {
+			return nil, err
+		}
+		if other, dup := used[portOfAddr(t.LocalAddr)]; dup {
+			msg := fmt.Sprintf("локальный порт %d уже у туннеля «%s»", portOfAddr(t.LocalAddr), other.Name)
+			if h, err := a.store.Hosts.GetByID(a.ctx, other.HostID); err == nil {
+				msg += fmt.Sprintf(" (сервер «%s»)", h.Name)
+			}
+			if free, err := a.SuggestTunnelLocalPort(t.RemoteAddr, t.ID); err == nil {
+				msg += fmt.Sprintf(": укажите другой, например свободный %d", free)
+			}
+			return nil, errors.New(msg)
+		}
 	}
 
 	// Изменённый работающий туннель перезапускаем с новыми параметрами.

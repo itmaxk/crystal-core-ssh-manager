@@ -3,7 +3,8 @@ import {
   AlertTriangle, ArrowLeftRight, ArrowRight, Eye, EyeOff, Globe, KeyRound, Loader2, Monitor, Pencil, Play, Plus, Radar, Server, Square, Trash2, X, Zap,
 } from 'lucide-react';
 import { Host, TunnelDirection, TunnelDraft, TunnelSummary } from '../types/ssh';
-import { errorMessage } from '../store/useSSHStore';
+import { errorMessage, useSSHStore } from '../store/useSSHStore';
+import { ReassignTunnelLocalPort, SuggestTunnelLocalPort } from '../../wailsjs/go/app/App';
 import { DiscoveredTunnel, ServiceDiscovery } from './ServiceDiscovery';
 import { useEscape } from '../hooks/useEscape';
 import { SecretCopyButton } from './SecretCopy';
@@ -54,6 +55,9 @@ const validateAddr = (addr: string): string | null => {
   return null;
 };
 
+// Туннели, которые слушают локальный порт (у -R local_addr — назначение).
+const listensLocally = (t: Pick<TunnelSummary, 'direction'>) => t.direction === 'L' || t.direction === 'D';
+
 // RDP открывается через локальный туннель на порт 3389 (на сервере или за ним).
 export const isRDPTunnel = (t: Pick<TunnelSummary, 'direction' | 'remote_addr'>) =>
   t.direction === 'L' && portOf(t.remote_addr) === '3389';
@@ -77,6 +81,28 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({
       .map(([hostId, list]) => ({ host: hostById.get(hostId)!, tunnels: list }))
       .sort((a, b) => a.host.name.localeCompare(b.host.name));
   }, [tunnelsByHost, hostById, hostFilter]);
+
+  // Локальный порт → туннели L/D, которые его слушают (для предупреждения о дублях).
+  const sharedPorts = useMemo(() => {
+    const m = new Map<string, TunnelSummary[]>();
+    for (const t of Object.values(tunnelsByHost).flat()) {
+      if (!listensLocally(t)) continue;
+      const port = portOf(t.local_addr);
+      m.set(port, [...(m.get(port) ?? []), t]);
+    }
+    return m;
+  }, [tunnelsByHost]);
+
+  const reassignPort = async (t: TunnelSummary) => {
+    const { loadTunnels, notify } = useSSHStore.getState();
+    try {
+      const saved = await ReassignTunnelLocalPort(t.id);
+      await loadTunnels();
+      notify('info', `«${t.name}»: локальный порт теперь ${portOf(saved.local_addr)}`);
+    } catch (err) {
+      notify('error', `Не удалось сменить порт «${t.name}»: ${errorMessage(err)}`);
+    }
+  };
 
   const hostsWithTunnels = useMemo(
     () => hosts.filter((h) => (tunnelsByHost[h.id] || []).length > 0),
@@ -197,6 +223,8 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({
                   <TunnelRow
                     key={t.id}
                     tunnel={t}
+                    sharedPortWith={listensLocally(t) ? (sharedPorts.get(portOf(t.local_addr)) ?? []).filter((o) => o.id !== t.id).map((o) => o.name) : []}
+                    onReassignPort={() => reassignPort(t)}
                     confirmDelete={confirmDeleteId === t.id}
                     onToggle={() => (isRunning(t) ? onStop(t.id) : onStart(t.id, t.host_id))}
                     onEdit={() => setEditing({
@@ -241,13 +269,17 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({
 
 const TunnelRow: React.FC<{
   tunnel: TunnelSummary;
+  /** Другие туннели с тем же локальным портом: вместе они не запустятся. */
+  sharedPortWith: string[];
+  onReassignPort: () => Promise<void>;
   confirmDelete: boolean;
   onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onOpenRDP?: () => Promise<void>;
-}> = ({ tunnel: t, confirmDelete, onToggle, onEdit, onDelete, onOpenRDP }) => {
+}> = ({ tunnel: t, sharedPortWith, onReassignPort, confirmDelete, onToggle, onEdit, onDelete, onOpenRDP }) => {
   const meta = STATE_META[t.state];
+  const [reassigning, setReassigning] = useState(false);
   const [rdpPending, setRdpPending] = useState(false);
   const openRDP = async () => {
     if (!onOpenRDP || rdpPending) return;
@@ -338,6 +370,24 @@ const TunnelRow: React.FC<{
           </button>
         </div>
       </div>
+
+      {sharedPortWith.length > 0 && (
+        <div className="mt-2 flex items-center justify-between gap-3 rounded-md bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <AlertTriangle className="h-3 w-3 shrink-0" />
+            <span>Порт {portOf(t.local_addr)} также у {sharedPortWith.map((n) => `«${n}»`).join(', ')} — одновременно они не запустятся.</span>
+          </span>
+          <button
+            type="button"
+            disabled={reassigning}
+            onClick={async () => { setReassigning(true); try { await onReassignPort(); } finally { setReassigning(false); } }}
+            className="flex shrink-0 items-center gap-1 rounded-md bg-amber-600 px-2 py-1 font-medium text-white hover:bg-amber-500 disabled:opacity-60"
+          >
+            {reassigning && <Loader2 className="h-3 w-3 animate-spin" />}
+            Сменить на свободный
+          </button>
+        </div>
+      )}
 
       {t.state === 'error' || (t.state === 'reconnecting' && t.last_error) ? (
         <p title={t.last_error} className={`mt-2 line-clamp-2 break-all rounded-md px-2 py-1 font-mono text-[11px] ${
@@ -592,12 +642,14 @@ const TunnelForm: React.FC<{
           {draft.direction === 'L' && !isRDPTunnel(draft) && (
             <button
               type="button"
-              onClick={() => setDraft((d) => ({
-                ...d,
-                name: d.name.trim() ? d.name : 'RDP',
-                local_addr: d.local_addr.trim() ? d.local_addr : '13389',
-                remote_addr: 'localhost:3389',
-              }))}
+              onClick={async () => {
+                // Свободный порт: 13389, 13390, … — чтобы RDP к разным серверам не делили порт.
+                let local = draft.local_addr.trim();
+                if (!local) {
+                  local = String(await SuggestTunnelLocalPort('localhost:3389', draft.id ?? '').catch(() => 13389));
+                }
+                setDraft((d) => ({ ...d, name: d.name.trim() ? d.name : 'RDP', local_addr: local, remote_addr: 'localhost:3389' }));
+              }}
               className="-mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-black/10 px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-black/5 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-white/10"
             >
               <Monitor className="h-3 w-3" /> Шаблон: удалённый рабочий стол (RDP, порт 3389)
@@ -621,6 +673,22 @@ const TunnelForm: React.FC<{
                     className={inputClass(touched && Boolean(f.err))}
                   />
                   {touched && f.err && <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{f.err}</p>}
+                  {f.key === 'local_addr' && draft.direction !== 'R' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const port = await SuggestTunnelLocalPort(draft.remote_addr, draft.id ?? '');
+                          set('local_addr', String(port));
+                        } catch (err) {
+                          setError(errorMessage(err));
+                        }
+                      }}
+                      className="mt-1 text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Подобрать свободный порт
+                    </button>
+                  )}
                 </div>
               </React.Fragment>
             ))}

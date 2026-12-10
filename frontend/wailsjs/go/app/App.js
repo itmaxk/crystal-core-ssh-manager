@@ -186,6 +186,10 @@ export function PreviewImportSSHConfig() {
   return window['go']['app']['App']['PreviewImportSSHConfig']();
 }
 
+export function ReassignTunnelLocalPort(arg1) {
+  return window['go']['app']['App']['ReassignTunnelLocalPort'](arg1);
+}
+
 export function ReconnectChat() {
   return window['go']['app']['App']['ReconnectChat']();
 }
@@ -256,6 +260,10 @@ export function StartTunnel(arg1, arg2) {
 
 export function StopTunnel(arg1) {
   return window['go']['app']['App']['StopTunnel'](arg1);
+}
+
+export function SuggestTunnelLocalPort(arg1, arg2) {
+  return window['go']['app']['App']['SuggestTunnelLocalPort'](arg1, arg2);
 }
 
 export function SyncSSHConfig() {

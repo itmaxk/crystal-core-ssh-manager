@@ -180,8 +180,9 @@ func TestStartTunnelPortUsedByOwnTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := a.SaveTunnel(db.Tunnel{HostID: h.ID, Name: "RDP копия", Direction: "L", LocalAddr: "127.0.0.1:13389", RemoteAddr: "127.0.0.1:3390"})
-	if err != nil {
+	// Дубль из старой версии: SaveTunnel его уже не пропустит, кладём в базу напрямую.
+	second := &db.Tunnel{HostID: h.ID, Name: "RDP копия", Direction: "L", LocalAddr: "127.0.0.1:13389", RemoteAddr: "127.0.0.1:3390"}
+	if err := a.store.Tunnels.Upsert(a.ctx, second); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.StartTunnel(first.ID, h.ID); err != nil {
@@ -191,5 +192,45 @@ func TestStartTunnelPortUsedByOwnTunnel(t *testing.T) {
 	err = a.StartTunnel(second.ID, h.ID)
 	if err == nil || !strings.Contains(err.Error(), "«RDP»") || !strings.Contains(err.Error(), "13389") {
 		t.Fatalf("err = %v, want a message naming tunnel «RDP» and port 13389", err)
+	}
+}
+
+// Одинаковые локальные порты: сохранить дубль нельзя (с подсказкой
+// свободного), шаблон RDP получает следующий свободный, а дубль из старой
+// версии переносится на свободный порт с сохранением адреса прослушивания.
+func TestTunnelLocalPortsAreUnique(t *testing.T) {
+	a, _, _, h := transferFixture(t, "root")
+	if _, err := a.SaveTunnel(db.Tunnel{HostID: h.ID, Name: "Main RDP", Direction: "L", LocalAddr: "13389", RemoteAddr: "localhost:3389"}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := a.SaveTunnel(db.Tunnel{HostID: h.ID, Name: "RDP 2", Direction: "L", LocalAddr: "127.0.0.1:13389", RemoteAddr: "localhost:3389"})
+	if err == nil || !strings.Contains(err.Error(), "«Main RDP»") || !strings.Contains(err.Error(), "13390") {
+		t.Fatalf("duplicate save: err = %v, want a refusal naming «Main RDP» and suggesting 13390", err)
+	}
+
+	if p, err := a.SuggestTunnelLocalPort("localhost:3389", ""); err != nil || p != 13390 {
+		t.Fatalf("suggest for RDP = %d, %v; want 13390", p, err)
+	}
+	// R-туннель не слушает свой local_addr и порт не занимает.
+	if _, err := a.SaveTunnel(db.Tunnel{HostID: h.ID, Name: "back", Direction: "R", LocalAddr: "13390", RemoteAddr: "8080"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dup := &db.Tunnel{HostID: h.ID, Name: "Old RDP", Direction: "L", LocalAddr: "0.0.0.0:13389", RemoteAddr: "localhost:3389"}
+	if err := a.store.Tunnels.Upsert(a.ctx, dup); err != nil {
+		t.Fatal(err)
+	}
+	// Дубль можно сохранить без смены порта (например, поменяв имя).
+	dup.Name = "Old RDP renamed"
+	if _, err := a.SaveTunnel(*dup); err != nil {
+		t.Fatalf("saving an old duplicate without changing its port: %v", err)
+	}
+	moved, err := a.ReassignTunnelLocalPort(dup.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.LocalAddr != "0.0.0.0:13390" {
+		t.Fatalf("reassigned local addr = %q, want 0.0.0.0:13390", moved.LocalAddr)
 	}
 }
