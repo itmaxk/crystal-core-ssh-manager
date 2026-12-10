@@ -576,3 +576,66 @@ func TestTunnelStopsWhenKeyRejected(t *testing.T) {
 		t.Fatalf("server saw %d connections after restart, want 2", n)
 	}
 }
+
+// Локальный порт занят чужой программой: туннель не подключается к серверу,
+// объясняет причину и запускается сам, когда порт освободится.
+func TestTunnelWaitsForBusyLocalPort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test server runs POSIX sh")
+	}
+	t.Setenv("HOME", t.TempDir())
+	srv := startTestSSHServer(t, "secret")
+	gen, err := crypto.GenerateEd25519("t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installKey(t, srv.home, gen.PublicKey)
+
+	holder, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyPort := strconv.Itoa(holder.Addr().(*net.TCPAddr).Port)
+
+	statuses := make(chan sshsvc.TunnelStatus, 256)
+	m := sshsvc.NewTunnelManager(func(st sshsvc.TunnelStatus) { statuses <- st })
+	t.Cleanup(m.StopAll)
+	host, portStr, _ := net.SplitHostPort(srv.addr)
+	port, _ := strconv.Atoi(portStr)
+	if err := m.Start(sshsvc.TunnelConfig{
+		ID: "t1", Direction: sshsvc.DirectionLocal, LocalAddr: busyPort, RemoteAddr: "127.0.0.1:1",
+		Hostname: host, Port: port, Username: "root",
+		PrivateKeyPEM: append([]byte(nil), gen.PrivateKeyPEM...),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitState := func(want sshsvc.TunnelState, check func(sshsvc.TunnelStatus)) {
+		t.Helper()
+		timeout := time.After(15 * time.Second)
+		for {
+			select {
+			case st := <-statuses:
+				if st.State == want {
+					if check != nil {
+						check(st)
+					}
+					return
+				}
+			case <-timeout:
+				t.Fatalf("timeout waiting for %s", want)
+			}
+		}
+	}
+	waitState(sshsvc.StateReconnecting, func(st sshsvc.TunnelStatus) {
+		if !strings.Contains(st.LastError, "Локальный порт "+busyPort+" занят") || !strings.Contains(st.LastError, "netstat -ano") {
+			t.Errorf("busy port must be explained: %q", st.LastError)
+		}
+	})
+	if n := srv.conns.Load(); n != 0 {
+		t.Fatalf("tunnel connected to the server %d times while the local port was busy", n)
+	}
+
+	holder.Close()
+	waitState(sshsvc.StateActive, nil)
+}

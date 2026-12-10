@@ -403,6 +403,7 @@ export namespace app {
 	}
 	export class TransferKeyOutput {
 	    key_already_present: boolean;
+	    source_rejected: boolean;
 	    host?: db.Host;
 	
 	    static createFrom(source: any = {}) {
@@ -412,6 +413,7 @@ export namespace app {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.key_already_present = source["key_already_present"];
+	        this.source_rejected = source["source_rejected"];
 	        this.host = this.convertValues(source["host"], db.Host);
 	    }
 	

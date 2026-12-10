@@ -139,3 +139,57 @@ func TestTransferKeySameUser(t *testing.T) {
 		t.Fatal("transfer to the same user must fail")
 	}
 }
+
+// VPS Setup уже скопировал ключи root новому пользователю и закрыл root:
+// под root сервер не пускает, но у нового пользователя ключ есть.
+func TestTransferKeyRootAlreadyClosed(t *testing.T) {
+	a, srv, k, h := transferFixture(t, "root")
+	installKey(t, addServerUser(t, srv, "cc-fin"), k.PublicKey)
+	installKey(t, srv.homeFor("root"), "") // root больше не пускают по ключу
+
+	out, err := a.TransferKeyToUser(TransferKeyInput{HostID: h.ID, TargetUser: "cc-fin", SwitchHost: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.SourceRejected || !out.KeyAlreadyPresent || out.Host.Username != "cc-fin" {
+		t.Fatalf("unexpected result: %+v", out)
+	}
+}
+
+// Ни root, ни новый пользователь по ключу не входят — понятная подсказка.
+func TestTransferKeyNobodyAccepts(t *testing.T) {
+	a, srv, _, h := transferFixture(t, "root")
+	addServerUser(t, srv, "cc-fin")
+	installKey(t, srv.homeFor("root"), "")
+
+	_, err := a.TransferKeyToUser(TransferKeyInput{HostID: h.ID, TargetUser: "cc-fin"})
+	if err == nil || !strings.Contains(err.Error(), "One-Click Bootstrap") || !strings.Contains(err.Error(), "PermitRootLogin") {
+		t.Fatalf("err = %v, want a hint about closed root login and Bootstrap", err)
+	}
+}
+
+// Второй туннель приложения на тот же локальный порт не запускается,
+// а называет туннель, который этот порт уже держит.
+func TestStartTunnelPortUsedByOwnTunnel(t *testing.T) {
+	a, _, _, h := transferFixture(t, "root")
+	h.CountryCode, h.CountryLocked = "NL", true // без запроса геолокации из теста
+	if _, err := a.SaveHost(*h); err != nil {
+		t.Fatal(err)
+	}
+	first, err := a.SaveTunnel(db.Tunnel{HostID: h.ID, Name: "RDP", Direction: "L", LocalAddr: "13389", RemoteAddr: "127.0.0.1:3389"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.SaveTunnel(db.Tunnel{HostID: h.ID, Name: "RDP копия", Direction: "L", LocalAddr: "127.0.0.1:13389", RemoteAddr: "127.0.0.1:3390"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StartTunnel(first.ID, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.tunnels.StopAll)
+	err = a.StartTunnel(second.ID, h.ID)
+	if err == nil || !strings.Contains(err.Error(), "«RDP»") || !strings.Contains(err.Error(), "13389") {
+		t.Fatalf("err = %v, want a message naming tunnel «RDP» and port 13389", err)
+	}
+}

@@ -170,6 +170,18 @@ func (m *TunnelManager) runLoop(ctx context.Context, cfg TunnelConfig, signer ss
 			return
 		}
 
+		// Локальный порт проверяем до подключения к серверу: пока он занят,
+		// ждём без SSH-подключений и запускаемся сами, когда освободится.
+		if cfg.Direction == DirectionLocal || cfg.Direction == DirectionSOCKS5 {
+			if err := checkListenAddr(cfg.LocalAddr); err != nil {
+				m.setState(cfg.ID, rt, StateReconnecting, ExplainListenError(cfg.LocalAddr, err))
+				if !sleepContext(ctx, portBusyRetry) {
+					return
+				}
+				continue
+			}
+		}
+
 		m.setState(cfg.ID, rt, StateConnecting, "")
 		client, err := dialSSHContext(ctx, sshAddr, sshCfg, sshCfg.Timeout)
 		if err != nil {
@@ -494,6 +506,39 @@ func ValidateTunnelAddr(addr string) error {
 
 // NormalizeListenAddr превращает "8080" / ":8080" в "127.0.0.1:8080", чтобы
 // локальные туннели по умолчанию не слушали на всех интерфейсах.
+// portBusyRetry — как часто перепроверять занятый локальный порт.
+var portBusyRetry = 3 * time.Second
+
+// checkListenAddr проверяет, что локальный адрес туннеля можно занять.
+func checkListenAddr(localAddr string) error {
+	ln, err := net.Listen("tcp", NormalizeListenAddr(localAddr))
+	if err != nil {
+		return err
+	}
+	return ln.Close()
+}
+
+// ListenPort — номер порта локального адреса туннеля ("13389", ":13389",
+// "127.0.0.1:13389"); пусто, если адрес не разобрать.
+func ListenPort(localAddr string) string {
+	_, port, err := net.SplitHostPort(NormalizeListenAddr(localAddr))
+	if err != nil {
+		return ""
+	}
+	return port
+}
+
+// ExplainListenError — подсказка, когда локальный порт туннеля не открыть.
+func ExplainListenError(localAddr string, err error) string {
+	port := ListenPort(localAddr)
+	if port == "" {
+		port = localAddr
+	}
+	return fmt.Sprintf("Локальный порт %s занят другой программой на этом компьютере: например, ssh -N -L, запущенным вручную, или зависшим процессом. "+
+		"Туннель запустится сам, как только порт освободится. Кто держит порт: Windows — netstat -ano | findstr :%s (затем taskkill /PID <PID>), "+
+		"Linux и macOS — lsof -i :%s. Или укажите в туннеле другой локальный порт. (%v)", port, port, port, err)
+}
+
 func NormalizeListenAddr(addr string) string {
 	addr = strings.TrimSpace(addr)
 	if _, err := strconv.Atoi(addr); err == nil {

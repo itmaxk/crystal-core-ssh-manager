@@ -40,7 +40,9 @@ export const TransferKeyDialog: React.FC<TransferKeyDialogProps> = ({ host, keyN
     try {
       const res = await TransferKeyToUser({ host_id: host.id, target_user: user, sudo_password: sudoPassword, switch_host: switchHost });
       setSudoPassword('');
-      const what = res.key_already_present ? `Ключ у «${user}» уже был, вход по нему проверен` : `Ключ перенесён пользователю «${user}», вход проверен`;
+      const what = res.source_rejected
+        ? `Под «${host.username}» сервер уже не пускает (вход закрыт), но у «${user}» этот ключ есть и вход по нему работает`
+        : res.key_already_present ? `Ключ у «${user}» уже был, вход по нему проверен` : `Ключ перенесён пользователю «${user}», вход проверен`;
       onDone(switchHost ? `${what}. Сервер «${host.name}» теперь входит как ${user}.` : `${what}.`);
     } catch (err: unknown) {
       setSudoPassword('');

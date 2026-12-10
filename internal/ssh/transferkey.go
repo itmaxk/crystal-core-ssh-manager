@@ -33,6 +33,10 @@ type TransferKeyRequest struct {
 
 type TransferKeyResult struct {
 	KeyAlreadyPresent bool `json:"key_already_present"`
+	// SourceRejected: под Username сервер по ключу уже не пускает (например,
+	// VPS Setup закрыл вход root), но у TargetUser этот ключ есть и вход
+	// работает — переносить нечего.
+	SourceRejected bool `json:"source_rejected"`
 }
 
 var (
@@ -92,7 +96,19 @@ func TransferKey(ctx context.Context, req TransferKeyRequest) (*TransferKeyResul
 
 	client, err := dialSSHContext(ctx, addr, cfgFor(req.Username), timeout)
 	if err != nil {
-		return nil, fmt.Errorf("вход под «%s» по ключу: %w", req.Username, err)
+		if !strings.Contains(err.Error(), "unable to authenticate") {
+			return nil, fmt.Errorf("вход под «%s» по ключу: %w", req.Username, err)
+		}
+		// Сервер не пускает текущего пользователя. Частый случай — VPS
+		// Setup уже скопировал ключи root новому пользователю и закрыл
+		// root: тогда ключ у TargetUser есть, и переносить нечего.
+		if verifyErr := verifyKeyLogin(ctx, addr, cfgFor(req.TargetUser), timeout); verifyErr == nil {
+			return &TransferKeyResult{KeyAlreadyPresent: true, SourceRejected: true}, nil
+		}
+		return nil, fmt.Errorf("сервер не пускает «%s» по этому ключу — вход под %s, вероятно, закрыт (PermitRootLogin no после VPS Setup) или ключа у него нет; "+
+			"у «%s» этого ключа тоже нет. Установите ключ пользователю «%s» через One-Click Bootstrap (если вход по паролю включён) "+
+			"или допишите строку .pub из раздела «Ключи» в /home/%s/.ssh/authorized_keys в веб-консоли хостера (%v)",
+			req.Username, req.Username, req.TargetUser, req.TargetUser, req.TargetUser, err)
 	}
 	defer client.Close()
 
@@ -112,15 +128,20 @@ func TransferKey(ctx context.Context, req TransferKeyRequest) (*TransferKeyResul
 	}
 	_ = client.Close()
 
-	verify, err := dialSSHContext(ctx, addr, cfgFor(req.TargetUser), timeout)
-	if err != nil {
+	if err := verifyKeyLogin(ctx, addr, cfgFor(req.TargetUser), timeout); err != nil {
 		return nil, fmt.Errorf("ключ записан, но вход под «%s» по нему не проходит (проверьте AllowUsers/AllowGroups в sshd_config): %w", req.TargetUser, err)
 	}
-	defer verify.Close()
-	if err := runSimpleCommand(verify, "true"); err != nil {
-		return nil, fmt.Errorf("вход под «%s» по ключу: %w", req.TargetUser, err)
-	}
 	return &TransferKeyResult{KeyAlreadyPresent: strings.Contains(stdout.String(), "EXISTS")}, nil
+}
+
+// verifyKeyLogin входит по ключу и выполняет true.
+func verifyKeyLogin(ctx context.Context, addr string, cfg *ssh.ClientConfig, timeout time.Duration) error {
+	c, err := dialSSHContext(ctx, addr, cfg, timeout)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return runSimpleCommand(c, "true")
 }
 
 // transferKeyCommand собирает команду и stdin. Ключ встроен в команду

@@ -1030,8 +1030,11 @@ type TransferKeyInput struct {
 }
 
 type TransferKeyOutput struct {
-	KeyAlreadyPresent bool     `json:"key_already_present"`
-	Host              *db.Host `json:"host"`
+	KeyAlreadyPresent bool `json:"key_already_present"`
+	// SourceRejected: текущего пользователя сервер уже не пускает, но у
+	// TargetUser ключ есть (см. sshsvc.TransferKeyResult).
+	SourceRejected bool     `json:"source_rejected"`
+	Host           *db.Host `json:"host"`
 }
 
 // TransferKeyToUser ставит ключ сервера пользователю TargetUser (вход
@@ -1070,7 +1073,7 @@ func (a *App) TransferKeyToUser(in TransferKeyInput) (*TransferKeyOutput, error)
 		return nil, err
 	}
 
-	out := &TransferKeyOutput{KeyAlreadyPresent: res.KeyAlreadyPresent, Host: host}
+	out := &TransferKeyOutput{KeyAlreadyPresent: res.KeyAlreadyPresent, SourceRejected: res.SourceRejected, Host: host}
 	if in.SwitchHost {
 		h := *host
 		h.Username = target
@@ -1207,6 +1210,42 @@ func (a *App) GetTunnelStatuses() []sshsvc.TunnelStatus {
 	return a.tunnels.Statuses()
 }
 
+// localPortUsedBy: если локальный порт туннеля t уже держит другой
+// работающий туннель приложения, возвращает объяснение, иначе "".
+func (a *App) localPortUsedBy(t *db.Tunnel) string {
+	if t.Direction != "L" && t.Direction != "D" {
+		return ""
+	}
+	port := sshsvc.ListenPort(t.LocalAddr)
+	if port == "" {
+		return ""
+	}
+	active := map[string]bool{}
+	for _, st := range a.tunnels.Statuses() {
+		if st.State != sshsvc.StateError && st.State != sshsvc.StateStopped {
+			active[st.TunnelID] = true
+		}
+	}
+	all, err := a.store.Tunnels.ListAll(a.ctx)
+	if err != nil {
+		return ""
+	}
+	for _, other := range all {
+		if other.ID == t.ID || !active[other.ID] || (other.Direction != "L" && other.Direction != "D") {
+			continue
+		}
+		if sshsvc.ListenPort(other.LocalAddr) != port {
+			continue
+		}
+		hostName := other.HostID
+		if h, err := a.store.Hosts.GetByID(a.ctx, other.HostID); err == nil {
+			hostName = h.Name
+		}
+		return fmt.Sprintf("локальный порт %s уже занят туннелем «%s» (сервер «%s»): остановите его или укажите другой порт", port, other.Name, hostName)
+	}
+	return ""
+}
+
 func (a *App) StartTunnel(tunnelID, hostID string) error {
 	host, privPEM, passphrase, err := a.hostWithKey(hostID)
 	if err != nil {
@@ -1229,6 +1268,12 @@ func (a *App) StartTunnel(tunnelID, hostID string) error {
 		crypto.ZeroBytes(privPEM)
 		crypto.ZeroBytes(passphrase)
 		return fmt.Errorf("tunnel %s not found", tunnelID)
+	}
+
+	if busy := a.localPortUsedBy(target); busy != "" {
+		crypto.ZeroBytes(privPEM)
+		crypto.ZeroBytes(passphrase)
+		return errors.New(busy)
 	}
 
 	// TunnelManager.Start затирает ключевой материал сам.
