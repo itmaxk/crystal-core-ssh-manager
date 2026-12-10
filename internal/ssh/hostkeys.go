@@ -113,6 +113,17 @@ func knownHostKeyAlgorithms(addr string) []string {
 		return nil
 	}
 
+	keys := make([]ssh.PublicKey, 0, len(keyErr.Want))
+	for _, k := range keyErr.Want {
+		keys = append(keys, k.Key)
+	}
+	return hostKeyAlgorithmsFor(keys...)
+}
+
+// hostKeyAlgorithmsFor возвращает алгоритмы, которыми сервер может предъявить
+// именно эти ключи. Без такого ограничения клиент Go предпочитает ECDSA, и
+// сервер с ключами ECDSA и ed25519 предъявит не тот, что записан.
+func hostKeyAlgorithmsFor(keys ...ssh.PublicKey) []string {
 	seen := map[string]bool{}
 	var algos []string
 	add := func(a string) {
@@ -121,8 +132,8 @@ func knownHostKeyAlgorithms(addr string) []string {
 			algos = append(algos, a)
 		}
 	}
-	for _, k := range keyErr.Want {
-		switch t := k.Key.Type(); t {
+	for _, k := range keys {
+		switch t := k.Type(); t {
 		case ssh.KeyAlgoRSA:
 			add(ssh.KeyAlgoRSASHA512)
 			add(ssh.KeyAlgoRSASHA256)

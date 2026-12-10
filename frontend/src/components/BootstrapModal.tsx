@@ -62,6 +62,37 @@ const STEPS: { id: BootstrapStep; label: string }[] = [
   { id: 'done', label: 'Готово к работе' },
 ];
 
+/**
+ * Текст ошибки Bootstrap. Понятные объяснения бэкенд присылает несколькими
+ * строками: причина, подсказки «• …» и «Подробности: …» с исходной ошибкой SSH.
+ * Однострочная ошибка — техническая, показываем её моноширинным шрифтом.
+ */
+/**
+ * Сервер отклонил пароль: бэкенд начинает объяснение с этой фразы
+ * (explainPasswordAuthError в internal/ssh/bootstrap.go).
+ */
+const isPasswordRejected = (text: string) => text.startsWith('Сервер отклонил пароль');
+
+const BootstrapError: React.FC<{ text: string }> = ({ text }) => {
+  const lines = text.split('\n').filter(Boolean);
+  if (lines.length < 2) {
+    return <div className="mt-1 break-words font-mono text-[11px]">{text}</div>;
+  }
+  const hints = lines.slice(1).filter((l) => l.startsWith('• ')).map((l) => l.slice(2));
+  const details = lines.find((l) => l.startsWith('Подробности: '));
+  return (
+    <div className="mt-1 space-y-1.5">
+      <p className="leading-relaxed">{lines[0]}</p>
+      {hints.length > 0 && (
+        <ul className="list-disc space-y-1 pl-4 leading-relaxed text-neutral-700 dark:text-neutral-300">
+          {hints.map((h) => <li key={h} className="select-text break-words">{h}</li>)}
+        </ul>
+      )}
+      {details && <div className="break-words font-mono text-[10px] opacity-70">{details}</div>}
+    </div>
+  );
+};
+
 export const BootstrapModal: React.FC<BootstrapModalProps> = ({
   isOpen, keys, groups, initialTarget, initialKeyId, host, onAssignKey, onConnectHost, onClose, onKeysChanged, onSaveAndConnect,
 }) => {
@@ -76,6 +107,8 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
   const [installedKeyName, setInstalledKeyName] = useState('');
   const [assignError, setAssignError] = useState<string | null>(null);
   const [hostKeyReplaced, setHostKeyReplaced] = useState(false);
+  const [retryPassword, setRetryPassword] = useState('');
+  const [showRetryPassword, setShowRetryPassword] = useState(false);
 
   const [phase, setPhase] = useState<'form' | 'running' | 'success'>('form');
   const [currentStep, setCurrentStep] = useState<BootstrapStep | null>(null);
@@ -101,6 +134,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
     setInstalledKeyName('');
     setAssignError(null);
     setHostKeyReplaced(false);
+    setRetryPassword('');
     setPassword('');
     setPhase('form');
     setCurrentStep(null);
@@ -125,9 +159,23 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleStart = async (e: React.FormEvent) => {
+  const handleStart = (e: React.FormEvent) => {
     e.preventDefault();
     if (!hostname.trim() || !password || !keyId) return;
+    runBootstrap(password);
+  };
+
+  // Повтор с новым паролем прямо из блока ошибки: сервер, пользователь и
+  // выбранный ключ остаются прежними.
+  const handleRetryPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!retryPassword) return;
+    const pw = retryPassword;
+    setRetryPassword('');
+    runBootstrap(pw);
+  };
+
+  const runBootstrap = async (pw: string) => {
     const newKey = keyId === NEW_KEY;
     setError(null);
     setPhase('running');
@@ -138,7 +186,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
         hostname: hostname.trim(),
         port: Number(port) || 22,
         username: username.trim() || 'root',
-        password,
+        password: pw,
         key_id: newKey ? '' : keyId,
         new_key: newKey,
       });
@@ -176,6 +224,7 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
     if (pendingHostKey) ResolveHostKey(false);
     if (phase === 'running') CancelBootstrap();
     setPassword('');
+    setRetryPassword('');
     onClose();
   };
 
@@ -317,10 +366,28 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
               {error && (
                 <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
                   <div className="font-semibold">Ошибка настройки</div>
-                  <div className="mt-1 break-words font-mono text-[11px]">{error}</div>
-                  <div className="mt-2.5 flex justify-end">
-                    <button type="button" onClick={() => { setError(null); setPhase('form'); }} className="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-500">Попробовать снова</button>
-                  </div>
+                  <BootstrapError text={error} />
+                  {isPasswordRejected(error) ? (
+                    <form onSubmit={handleRetryPassword} className="mt-3 space-y-1.5 border-t border-red-500/20 pt-2.5">
+                      <label htmlFor="bootstrap-retry-password" className="block font-medium text-neutral-700 dark:text-neutral-300">
+                        Новый пароль для «{username.trim() || 'root'}»
+                      </label>
+                      <div className="flex gap-2">
+                        <div className="relative flex-1">
+                          <input id="bootstrap-retry-password" type={showRetryPassword ? 'text' : 'password'} autoFocus value={retryPassword} onChange={(e) => setRetryPassword(e.target.value)} placeholder="Пароль из панели хостера" className="w-full rounded-lg border border-black/10 bg-white/80 py-1.5 pl-3 pr-9 text-sm text-neutral-900 outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/5 dark:text-white" />
+                          <button type="button" onClick={() => setShowRetryPassword((v) => !v)} aria-label={showRetryPassword ? 'Скрыть пароль' : 'Показать пароль'} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400">
+                            {showRetryPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                        <button type="submit" disabled={!retryPassword} className="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50">Повторить</button>
+                      </div>
+                      <button type="button" onClick={() => { setError(null); setPhase('form'); }} className="text-[11px] text-neutral-500 hover:underline">Изменить сервер, пользователя или ключ</button>
+                    </form>
+                  ) : (
+                    <div className="mt-2.5 flex justify-end">
+                      <button type="button" onClick={() => { setError(null); setPhase('form'); }} className="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-500">Попробовать снова</button>
+                    </div>
+                  )}
                 </div>
               )}
 

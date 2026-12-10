@@ -160,6 +160,9 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 	// Handshake включает ожидание решения пользователя по HostKey.
 	passClient, err := dialSSHContext(ctx, addr, passCfg, timeout+HostKeyConfirmTimeout)
 	if err != nil {
+		if authErr := explainPasswordAuthError(err, req.Username); authErr != nil {
+			return nil, authErr
+		}
 		return nil, fmt.Errorf("step 1 (password auth): %w", err)
 	}
 	defer passClient.Close()
@@ -191,6 +194,9 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		Timeout:         timeout,
 		HostKeyCallback: ssh.FixedHostKey(pinnedHostKey),
+		// Тот же тип ключа, что подтверждён на шаге 1, иначе сервер может
+		// предъявить другой свой ключ и проверка ложно не пройдёт.
+		HostKeyAlgorithms: hostKeyAlgorithmsFor(pinnedHostKey),
 	}
 
 	verifyClient, err := dialSSHContext(ctx, addr, keyCfg, timeout)
@@ -210,6 +216,79 @@ func RunBootstrap(ctx context.Context, req BootstrapRequest) (*BootstrapResult, 
 		KeyAlreadyPresent:  alreadyPresent,
 		HostKeyReplaced:    replaceHostKey,
 	}, nil
+}
+
+var (
+	// ErrPasswordRejected — сервер принимает вход по паролю, но этот пароль
+	// для этого пользователя не подошёл.
+	ErrPasswordRejected = errors.New("сервер отклонил пароль")
+	// ErrPasswordAuthDisabled — сервер вообще не предлагает вход по паролю.
+	ErrPasswordAuthDisabled = errors.New("сервер не принимает вход по паролю")
+)
+
+// bootstrapAuthError — понятное объяснение отказа во входе по паролю.
+// Error() — несколько строк: причина, подсказки «• …» и «Подробности: …»
+// с исходной ошибкой SSH; окно Bootstrap показывает их списком.
+type bootstrapAuthError struct {
+	kind  error
+	lines []string
+	cause error
+}
+
+func (e *bootstrapAuthError) Error() string {
+	return strings.Join(e.lines, "\n") + "\nПодробности: " + e.cause.Error()
+}
+
+func (e *bootstrapAuthError) Is(target error) bool { return target == e.kind }
+
+func (e *bootstrapAuthError) Unwrap() error { return e.cause }
+
+// explainPasswordAuthError распознаёт отказ в аутентификации
+// («ssh: unable to authenticate, attempted methods [none password], …») и
+// возвращает объяснение; для прочих ошибок — nil. По списку опробованных
+// методов отличает неверный пароль от выключенного входа по паролю: клиент
+// пробует только методы, которые сервер предложил.
+func explainPasswordAuthError(err error, username string) error {
+	msg := err.Error()
+	if !strings.Contains(msg, "unable to authenticate") {
+		return nil
+	}
+	attempted := msg
+	if i := strings.Index(msg, "attempted methods ["); i >= 0 {
+		attempted = msg[i:]
+		if j := strings.Index(attempted, "]"); j >= 0 {
+			attempted = attempted[:j]
+		}
+	}
+	passwordTried := strings.Contains(attempted, "password") || strings.Contains(attempted, "keyboard-interactive")
+
+	if !passwordTried {
+		return &bootstrapAuthError{
+			kind: ErrPasswordAuthDisabled,
+			lines: []string{
+				"Сервер не принимает вход по паролю (PasswordAuthentication no), поэтому установить ключ по паролю нельзя.",
+				"• Включите вход по паролю в веб-консоли хостера: PasswordAuthentication yes в /etc/ssh/sshd_config и в файлах /etc/ssh/sshd_config.d/, затем systemctl restart ssh.",
+				"• Или добавьте ключ вручную: создайте его в разделе «Ключи», скопируйте .pub и допишите строку в ~/.ssh/authorized_keys на сервере.",
+			},
+			cause: err,
+		}
+	}
+
+	// Окно Bootstrap по началу «Сервер отклонил пароль» предлагает ввести
+	// новый пароль (isPasswordRejected в BootstrapModal.tsx).
+	lines := []string{
+		fmt.Sprintf("Сервер отклонил пароль для пользователя «%s».", username),
+		"• Если сервер переустанавливали, пароль, скорее всего, новый: возьмите актуальный в панели хостера или сбросьте его там.",
+	}
+	if username == "root" {
+		lines = append(lines,
+			"• Вход root по паролю может быть запрещён (PermitRootLogin prohibit-password), тогда даже верный пароль не подойдёт. Проверьте в веб-консоли хостера: sshd -T | grep permitrootlogin. Войдите пользователем, которого создал хостер (ubuntu, debian…), или поставьте PermitRootLogin yes и выполните systemctl restart ssh.",
+		)
+	} else {
+		lines = append(lines, "• Проверьте, что пользователь существует на сервере и ему разрешён вход по SSH (AllowUsers, AllowGroups).")
+	}
+	lines = append(lines, "• Проверьте имя пользователя и что при вставке в конец пароля не попал пробел: нажмите на глаз в поле пароля.")
+	return &bootstrapAuthError{kind: ErrPasswordRejected, lines: lines, cause: err}
 }
 
 // deployScript выполняется строго в POSIX sh (а не в login-shell пользователя,

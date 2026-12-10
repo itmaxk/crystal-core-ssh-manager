@@ -3,7 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -43,12 +45,6 @@ func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 		t.Fatal(err)
 	}
 	cfg := &ssh.ServerConfig{
-		PasswordCallback: func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
-			if string(p) == password {
-				return nil, nil
-			}
-			return nil, errors.New("wrong password")
-		},
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			data, _ := os.ReadFile(filepath.Join(srv.home, ".ssh", "authorized_keys"))
 			for len(data) > 0 {
@@ -64,7 +60,27 @@ func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 			return nil, errors.New("unknown key")
 		},
 	}
+	// Пустой password — сервер с выключенным входом по паролю.
+	if password != "" {
+		cfg.PasswordCallback = func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+			if string(p) == password {
+				return nil, nil
+			}
+			return nil, errors.New("wrong password")
+		}
+	}
 	cfg.AddHostKey(hostSigner)
+	// Как у типичного OpenSSH-сервера: есть ещё ECDSA-ключ, который клиент Go
+	// по умолчанию предпочитает ed25519, а в known_hosts записан только ed25519.
+	ecdsaPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AddHostKey(ecdsaSigner)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -219,8 +235,18 @@ func TestBootstrapNewKeyNotSavedOnFailure(t *testing.T) {
 	a := newTestApp(t)
 	srv := startTestSSHServer(t, "secret")
 
-	if _, err := a.RunBootstrap(bootstrapInput(srv, "wrong")); err == nil {
-		t.Fatal("bootstrap with a wrong password must fail")
+	_, err := a.RunBootstrap(bootstrapInput(srv, "wrong"))
+	if !errors.Is(err, sshsvc.ErrPasswordRejected) || errors.Is(err, sshsvc.ErrPasswordAuthDisabled) {
+		t.Fatalf("wrong password: err = %v, want ErrPasswordRejected", err)
+	}
+	// По этому началу окно Bootstrap предлагает ввести новый пароль.
+	if !strings.HasPrefix(err.Error(), "Сервер отклонил пароль") {
+		t.Errorf("hint must start with «Сервер отклонил пароль»:\n%s", err)
+	}
+	for _, want := range []string{"«root»", "PermitRootLogin", "Подробности: "} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("hint lacks %q:\n%s", want, err)
+		}
 	}
 	if keys, _ := a.ListKeys(); len(keys) != 0 {
 		t.Fatalf("failed bootstrap must not leave keys in the vault: %+v", keys)
@@ -321,5 +347,22 @@ func TestBootstrapReplacesChangedHostKey(t *testing.T) {
 	// Повторный запуск: ключ уже доверенный, вопроса нет.
 	if res, asked, err = run(true); err != nil || asked != nil || res.HostKeyReplaced {
 		t.Fatalf("second run: res=%+v asked=%+v err=%v", res, asked, err)
+	}
+}
+
+func TestBootstrapPasswordAuthDisabled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test server runs POSIX sh")
+	}
+	t.Setenv("HOME", t.TempDir())
+	a := newTestApp(t)
+	srv := startTestSSHServer(t, "")
+
+	_, err := a.RunBootstrap(bootstrapInput(srv, "secret"))
+	if !errors.Is(err, sshsvc.ErrPasswordAuthDisabled) || errors.Is(err, sshsvc.ErrPasswordRejected) {
+		t.Fatalf("err = %v, want ErrPasswordAuthDisabled", err)
+	}
+	if !strings.Contains(err.Error(), "PasswordAuthentication") {
+		t.Errorf("hint lacks PasswordAuthentication:\n%s", err)
 	}
 }
