@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, ShieldAlert, Terminal, X,
+  AlertTriangle, Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, Laptop, Loader2, ShieldAlert, Terminal, X,
 } from 'lucide-react';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
-import { CancelBootstrap, ResolveHostKey, RunBootstrap } from '../../wailsjs/go/app/App';
+import { ClipboardSetText, EventsOn } from '../../wailsjs/runtime/runtime';
+import { CancelBootstrap, GenerateKey, ResolveHostKey, RunBootstrap } from '../../wailsjs/go/app/App';
 import { EnvTag, Host, HostGroup, ParsedTarget, SSHKey } from '../types/ssh';
 
 type BootstrapStep = 'generate_key' | 'connect_password' | 'deploy_key' | 'verify_key' | 'done';
@@ -72,6 +72,90 @@ const STEPS: { id: BootstrapStep; label: string }[] = [
  * (explainPasswordAuthError в internal/ssh/bootstrap.go).
  */
 const isPasswordRejected = (text: string) => text.startsWith('Сервер отклонил пароль');
+// Начало ErrPasswordAuthDisabled из internal/ssh/bootstrap.go.
+const isPasswordDisabled = (text: string) => text.startsWith('Сервер не принимает вход по паролю');
+
+/** Имя ключа, которого ещё нет в Key Vault: base, base (2), … */
+const freeKeyName = (base: string, keys: SSHKey[]) => {
+  const names = new Set(keys.map((k) => k.name));
+  if (!names.has(base)) return base;
+  for (let i = 2; ; i++) if (!names.has(`${base} (${i})`)) return `${base} (${i})`;
+};
+
+/**
+ * Вход по паролю выключен: ключ этого компьютера добавляют с другого, где
+ * вход по ключу уже есть («Добавить ключ другого компьютера» на карточке).
+ */
+const OtherComputerAccess: React.FC<{
+  keys: SSHKey[];
+  keyId: string;
+  login: string;
+  hostName?: string;
+  onKeyCreated: (key: SSHKey) => void;
+  onFinish: (keyId: string) => Promise<void>;
+}> = ({ keys, keyId, login, hostName, onKeyCreated, onFinish }) => {
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const key = keys.find((k) => k.id === keyId);
+
+  const copyPub = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      let k = key;
+      if (!k) {
+        // Новый ключ: в Bootstrap он сохраняется только после успеха, здесь
+        // он нужен сразу — его .pub передают на другой компьютер.
+        const created = await GenerateKey(freeKeyName(login, keys), '', keys.length === 0);
+        k = created as unknown as SSHKey;
+        onKeyCreated(k);
+      }
+      if (!k.public_key) throw new Error('у ключа нет открытой части — скопируйте .pub в разделе «Ключи»');
+      await ClipboardSetText(k.public_key);
+      setCopied(true);
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 space-y-2 border-t border-red-500/20 pt-2.5 text-neutral-700 dark:text-neutral-300">
+      <div className="flex items-center gap-1.5 font-semibold"><Laptop className="h-3.5 w-3.5" /> Доступ с другого компьютера</div>
+      <ol className="list-decimal space-y-1.5 pl-4 leading-relaxed">
+        <li>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{key ? <>Скопируйте открытый ключ «{key.name}»:</> : 'Создайте ключ для этого компьютера и скопируйте его:'}</span>
+            <button type="button" onClick={copyPub} disabled={busy} className="flex items-center gap-1 rounded-md border border-black/10 bg-white/80 px-2 py-0.5 font-medium text-neutral-800 hover:bg-white disabled:opacity-60 dark:border-white/10 dark:bg-white/10 dark:text-neutral-100">
+              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+              {copied ? 'Скопировано' : key ? 'Скопировать .pub' : 'Создать и скопировать .pub'}
+            </button>
+          </div>
+        </li>
+        <li>Перешлите строку на компьютер, где вход уже работает (мессенджер, почта — открытый ключ не секрет).</li>
+        <li>Там на карточке сервера нажмите значок ноутбука «Добавить ключ другого компьютера» и вставьте строку.</li>
+      </ol>
+      {err && <p className="text-red-700 dark:text-red-300">{err}</p>}
+      {(key || copied) && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setErr(null);
+            setBusy(true);
+            try { await onFinish(keyId); } catch (e: unknown) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+        >
+          <Terminal className="h-3.5 w-3.5" />
+          {hostName ? `Ключ добавлен — привязать к «${hostName}» и подключиться` : 'Ключ добавлен — сохранить сервер и подключиться'}
+        </button>
+      )}
+    </div>
+  );
+};
 
 const BootstrapError: React.FC<{ text: string }> = ({ text }) => {
   const lines = text.split('\n').filter(Boolean);
@@ -367,6 +451,27 @@ export const BootstrapModal: React.FC<BootstrapModalProps> = ({
                 <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
                   <div className="font-semibold">Ошибка настройки</div>
                   <BootstrapError text={error} />
+                  {isPasswordDisabled(error) && (
+                    <OtherComputerAccess
+                      keys={keys}
+                      keyId={keyId}
+                      login={`${username.trim() || 'root'}@${hostname.trim()}`}
+                      hostName={host?.name}
+                      onKeyCreated={(k) => { setKeyId(k.id); onKeysChanged(); }}
+                      onFinish={async (id) => {
+                        if (host) {
+                          await onAssignKey?.(host.id, id);
+                          onConnectHost?.(host.id);
+                          onClose();
+                          return;
+                        }
+                        onSaveAndConnect({
+                          name: serverName.trim() || hostname.trim(), hostname: hostname.trim(), port: Number(port) || 22,
+                          username: username.trim() || 'root', key_id: id, env_tag: envTag,
+                        });
+                      }}
+                    />
+                  )}
                   {isPasswordRejected(error) ? (
                     <form onSubmit={handleRetryPassword} className="mt-3 space-y-1.5 border-t border-red-500/20 pt-2.5">
                       <label htmlFor="bootstrap-retry-password" className="block font-medium text-neutral-700 dark:text-neutral-300">

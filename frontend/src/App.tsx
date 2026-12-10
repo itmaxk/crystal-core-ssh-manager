@@ -29,6 +29,7 @@ import { SidebarUpdateBadge, UpdateCard } from './components/Updater';
 import { useUpdateStore } from './store/useUpdateStore';
 import { VPS_SETUP_SCRIPT, VpsSetupDialog } from './components/VpsSetupDialog';
 import { TransferKeyDialog } from './components/TransferKeyDialog';
+import { AuthorizeKeyDialog } from './components/AuthorizeKeyDialog';
 import { AppInstallDialog } from './components/AppInstallDialog';
 import { HostDraft, ParsedTarget } from './types/ssh';
 import { useEscape } from './hooks/useEscape';
@@ -96,6 +97,8 @@ export function App() {
   const vpsSetupHost = vpsSetupHostId ? hosts.find((h) => h.id === vpsSetupHostId) : undefined;
   const [transferHostId, setTransferHostId] = useState<string | null>(null);
   const transferHost = transferHostId ? hosts.find((h) => h.id === transferHostId) : undefined;
+  const [authorizeHostId, setAuthorizeHostId] = useState<string | null>(null);
+  const authorizeHost = authorizeHostId ? hosts.find((h) => h.id === authorizeHostId) : undefined;
   const [appInstallHostId, setAppInstallHostId] = useState<string | null>(null);
   const appInstallHost = appInstallHostId ? hosts.find((h) => h.id === appInstallHostId) : undefined;
   const [trayAvailable, setTrayAvailable] = useState(false);
@@ -425,6 +428,7 @@ export function App() {
                     onEdit={() => setHostDraft(hostToDraft(host))}
                     onBootstrap={host.jump_host_id ? undefined : (id) => setBootstrap({ hostId: id })}
                     onTransferKey={host.key_id && !host.jump_host_id ? setTransferHostId : undefined}
+                    onAuthorizeKey={host.key_id && !host.jump_host_id ? setAuthorizeHostId : undefined}
                     onVpsSetup={setVpsSetupHostId}
                     onAppInstall={setAppInstallHostId}
                     onOpenRDP={openRDP}
@@ -525,6 +529,8 @@ export function App() {
           }}
         />
       )}
+
+      {authorizeHost && <AuthorizeKeyDialog host={authorizeHost} onClose={() => setAuthorizeHostId(null)} />}
 
       {vpsSetupHost && (
         <VpsSetupDialog

@@ -10,6 +10,10 @@ export function AgentKeyCount() {
   return window['go']['app']['App']['AgentKeyCount']();
 }
 
+export function AuthorizeOtherKey(arg1, arg2) {
+  return window['go']['app']['App']['AuthorizeOtherKey'](arg1, arg2);
+}
+
 export function CancelBootstrap() {
   return window['go']['app']['App']['CancelBootstrap']();
 }
@@ -20,6 +24,10 @@ export function CancelUpdateDownload() {
 
 export function CheckForUpdate() {
   return window['go']['app']['App']['CheckForUpdate']();
+}
+
+export function CheckPublicKeyLine(arg1) {
+  return window['go']['app']['App']['CheckPublicKeyLine'](arg1);
 }
 
 export function ClearSecretClipboard() {

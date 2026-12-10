@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AppWindow, ArrowLeftRight, KeyRound, KeySquare, Loader2, UserPlus, Monitor, Pencil, Pin, Play, Rocket, Trash2, Upload } from 'lucide-react';
+import { AppWindow, ArrowLeftRight, KeyRound, KeySquare, Laptop, Loader2, UserPlus, Monitor, Pencil, Pin, Play, Rocket, Trash2, Upload } from 'lucide-react';
 import { Host, TunnelSummary } from '../types/ssh';
 import { isRDPTunnel, portOf } from './TunnelManager';
 import { CountryFlag } from './CountryFlag';
@@ -25,6 +25,8 @@ interface HostCardProps {
   onBootstrap?: (hostId: string) => void;
   /** Перенести ключ сервера другому пользователю (перед закрытием root). */
   onTransferKey?: (hostId: string) => void;
+  /** Добавить на сервер открытый ключ другого компьютера. */
+  onAuthorizeKey?: (hostId: string) => void;
   onVpsSetup?: (hostId: string) => void;
   onAppInstall?: (hostId: string) => void;
   onOpenRDP?: (tunnelId: string) => Promise<void>;
@@ -50,6 +52,7 @@ export const HostCard: React.FC<HostCardProps> = ({
   onEdit,
   onBootstrap,
   onTransferKey,
+  onAuthorizeKey,
   onVpsSetup,
   onAppInstall,
   onOpenRDP,
@@ -236,6 +239,18 @@ export const HostCard: React.FC<HostCardProps> = ({
             className="rounded-md px-1.5 py-1 text-neutral-400 opacity-0 transition hover:bg-black/5 hover:text-neutral-700 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-neutral-200"
           >
             <UserPlus className="h-3 w-3" />
+          </button>
+        )}
+        {onAuthorizeKey && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onAuthorizeKey(host.id); }}
+            onDoubleClick={(e) => e.stopPropagation()}
+            title="Добавить ключ другого компьютера"
+            aria-label="Добавить ключ другого компьютера"
+            className="rounded-md px-1.5 py-1 text-neutral-400 opacity-0 transition hover:bg-black/5 hover:text-neutral-700 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-neutral-200"
+          >
+            <Laptop className="h-3 w-3" />
           </button>
         )}
         {onVpsSetup && (

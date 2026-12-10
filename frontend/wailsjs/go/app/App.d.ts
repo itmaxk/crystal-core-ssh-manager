@@ -10,11 +10,15 @@ export function AddKey(arg1:app.AddKeyInput):Promise<db.SSHKey>;
 
 export function AgentKeyCount():Promise<number>;
 
+export function AuthorizeOtherKey(arg1:string,arg2:string):Promise<app.AuthorizeKeyOutput>;
+
 export function CancelBootstrap():Promise<void>;
 
 export function CancelUpdateDownload():Promise<void>;
 
 export function CheckForUpdate():Promise<update.Info>;
+
+export function CheckPublicKeyLine(arg1:string):Promise<void>;
 
 export function ClearSecretClipboard():Promise<void>;
 

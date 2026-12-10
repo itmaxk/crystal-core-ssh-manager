@@ -161,6 +161,24 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class AuthorizeKeyOutput {
+	    already_present: boolean;
+	    username: string;
+	    hostname: string;
+	    port: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AuthorizeKeyOutput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.already_present = source["already_present"];
+	        this.username = source["username"];
+	        this.hostname = source["hostname"];
+	        this.port = source["port"];
+	    }
+	}
 	export class BootstrapInput {
 	    hostname: string;
 	    port: number;

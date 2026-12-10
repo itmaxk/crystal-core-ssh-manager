@@ -1044,6 +1044,48 @@ type TransferKeyOutput struct {
 // TransferKeyToUser ставит ключ сервера пользователю TargetUser (вход
 // текущим пользователем по ключу, запись от root или через sudo, проверка
 // входа под TargetUser) и, если просили, переключает сервер на него.
+// AuthorizeKeyOutput — результат AuthorizeOtherKey.
+type AuthorizeKeyOutput struct {
+	AlreadyPresent bool   `json:"already_present"`
+	Username       string `json:"username"`
+	Hostname       string `json:"hostname"`
+	Port           int    `json:"port"`
+}
+
+// AuthorizeOtherKey добавляет на сервер открытый ключ другого компьютера:
+// входит по ключу этой карточки и дописывает строку .pub в authorized_keys
+// того же пользователя. Для серверов, где вход по паролю выключен и
+// One-Click Bootstrap на новом компьютере невозможен.
+func (a *App) AuthorizeOtherKey(hostID, publicKey string) (*AuthorizeKeyOutput, error) {
+	host, privPEM, passphrase, err := a.hostWithKey(hostID)
+	if err != nil {
+		return nil, err
+	}
+	defer crypto.ZeroBytes(privPEM)
+	defer crypto.ZeroBytes(passphrase)
+	if host.JumpHostID != nil && *host.JumpHostID != "" {
+		return nil, errors.New("для серверов за jump-хостом добавление ключа не поддерживается")
+	}
+	already, err := sshsvc.AuthorizeKey(a.ctx, sshsvc.AuthorizeKeyRequest{
+		Hostname:      host.Hostname,
+		Port:          host.Port,
+		Username:      host.Username,
+		PrivateKeyPEM: privPEM,
+		Passphrase:    passphrase,
+		NewPublicKey:  publicKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &AuthorizeKeyOutput{AlreadyPresent: already, Username: host.Username, Hostname: host.Hostname, Port: host.Port}, nil
+}
+
+// CheckPublicKeyLine проверяет вставленную строку .pub до отправки на сервер.
+func (a *App) CheckPublicKeyLine(line string) error {
+	_, _, err := sshsvc.NormalizePublicKeyLine(line)
+	return err
+}
+
 func (a *App) TransferKeyToUser(in TransferKeyInput) (*TransferKeyOutput, error) {
 	sudoPassword := []byte(in.SudoPassword)
 	defer crypto.ZeroBytes(sudoPassword)

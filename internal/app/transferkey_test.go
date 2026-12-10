@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"ssh-launcher/internal/crypto"
 	"ssh-launcher/internal/db"
 	sshsvc "ssh-launcher/internal/ssh"
 )
@@ -308,4 +309,67 @@ func TestTransferKeySwitchesSiblingCards(t *testing.T) {
 		t.Fatalf("card of another user changed to %q", got.Username)
 	}
 	waitTunnel(sshsvc.StateActive)
+}
+
+// Второй компьютер: вход по паролю выключен, его ключ добавляют с первого
+// компьютера по уже работающему ключу карточки. После этого второй ключ входит.
+func TestAuthorizeOtherKey(t *testing.T) {
+	a, srv, k, h := transferFixture(t, "cc-fin")
+	other, err := crypto.GenerateEd25519("laptop", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := a.AuthorizeOtherKey(h.ID, "  "+other.PublicKey+"\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.AlreadyPresent || out.Username != "cc-fin" {
+		t.Fatalf("unexpected result: %+v", out)
+	}
+	raw, err := os.ReadFile(filepath.Join(srv.homeFor("cc-fin"), ".ssh", "authorized_keys"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), k.PublicKey) || !strings.Contains(string(raw), strings.Fields(other.PublicKey)[1]) {
+		t.Fatalf("authorized_keys must keep the old key and get the new one:\n%s", raw)
+	}
+
+	// Второй компьютер входит своим ключом.
+	signer, err := sshsvc.ParseSigner(other.PrivateKeyPEM, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, portStr, _ := net.SplitHostPort(srv.addr)
+	port, _ := strconv.Atoi(portStr)
+	c, err := sshsvc.DialClient(a.ctx, sshsvc.DialRequest{Hostname: host, Port: port, Username: "cc-fin", Signer: signer})
+	if err != nil {
+		t.Fatalf("second computer must log in with its key: %v", err)
+	}
+	c.Close()
+
+	if out, err := a.AuthorizeOtherKey(h.ID, other.PublicKey); err != nil || !out.AlreadyPresent {
+		t.Fatalf("repeat must report already present: %+v, %v", out, err)
+	}
+}
+
+func TestAuthorizeOtherKeyRejectsBadInput(t *testing.T) {
+	a, _, k, h := transferFixture(t, "cc-fin")
+	other, err := crypto.GenerateEd25519("laptop", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct{ in, want string }{
+		"private key": {string(other.PrivateKeyPEM), "закрытый ключ"},
+		"options":     {`command="sh" ` + other.PublicKey, "без опций"},
+		"two keys":    {other.PublicKey + "\n" + k.PublicKey, "один ключ"},
+		"garbage":     {"hello", "не открытый SSH-ключ"},
+		"own key":     {k.PublicKey, "этого же компьютера"},
+		"empty":       {"  ", "вставьте строку"},
+	}
+	for name, c := range cases {
+		if _, err := a.AuthorizeOtherKey(h.ID, c.in); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
 }

@@ -285,8 +285,8 @@ func explainPasswordAuthError(err error, username string) error {
 			kind: ErrPasswordAuthDisabled,
 			lines: []string{
 				"Сервер не принимает вход по паролю (PasswordAuthentication no), поэтому установить ключ по паролю нельзя.",
-				"• Включите вход по паролю в веб-консоли хостера: PasswordAuthentication yes в /etc/ssh/sshd_config и в файлах /etc/ssh/sshd_config.d/, затем systemctl restart ssh.",
-				"• Или добавьте ключ вручную: создайте его в разделе «Ключи», скопируйте .pub и допишите строку в ~/.ssh/authorized_keys на сервере.",
+				"• Если с другого компьютера вход по ключу есть: скопируйте здесь .pub ключа и на том компьютере на карточке сервера нажмите «Добавить ключ другого компьютера».",
+				"• Или включите вход по паролю в веб-консоли хостера: PasswordAuthentication yes в /etc/ssh/sshd_config и в файлах /etc/ssh/sshd_config.d/, затем systemctl restart ssh.",
 			},
 			cause: err,
 		}
