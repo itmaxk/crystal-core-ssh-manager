@@ -155,7 +155,7 @@ func (a *App) startHubLocked(connect chat.Connector) {
 		Logf:       a.warnf,
 		PermanentError: func(err error) string {
 			if sshsvc.IsPermanentDialError(err) {
-				return sshsvc.ExplainPermanentDialError(err)
+				return sshsvc.ExplainPermanentDialError(err, "", "")
 			}
 			return ""
 		},

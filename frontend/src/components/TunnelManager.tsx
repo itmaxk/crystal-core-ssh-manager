@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeftRight, ArrowRight, Eye, EyeOff, Globe, KeyRound, Loader2, Monitor, Pencil, Play, Plus, Radar, Server, Square, Trash2, X, Zap,
+  AlertTriangle, ArrowLeftRight, ArrowRight, Eye, EyeOff, Globe, KeyRound, Loader2, Monitor, Pencil, Play, Plus, Radar, Server, Square, Trash2, UserPlus, X, Zap,
 } from 'lucide-react';
 import { Host, TunnelDirection, TunnelDraft, TunnelSummary } from '../types/ssh';
 import { errorMessage, useSSHStore } from '../store/useSSHStore';
@@ -20,6 +20,8 @@ interface TunnelManagerProps {
   onStop: (tunnelId: string) => void;
   onOpenRDP: (tunnelId: string) => Promise<void>;
   onCreateMany: (hostId: string, tunnels: DiscoveredTunnel[], start: boolean) => Promise<{ created: number; errors: string[] }>;
+  /** Открыть перенос ключа другому пользователю (вход под текущим закрыт). */
+  onTransferKey: (hostId: string) => void;
 }
 
 const DIRECTIONS: { value: TunnelDirection; label: string; flag: string; hint: string }[] = [
@@ -65,7 +67,7 @@ export const isRDPTunnel = (t: Pick<TunnelSummary, 'direction' | 'remote_addr'>)
 const isRunning = (t: TunnelSummary) => t.state !== 'stopped' && t.state !== 'error';
 
 export const TunnelManager: React.FC<TunnelManagerProps> = ({
-  hosts, tunnelsByHost, hostFilter, onHostFilterChange, onSave, onDelete, onStart, onStop, onOpenRDP, onCreateMany,
+  hosts, tunnelsByHost, hostFilter, onHostFilterChange, onSave, onDelete, onStart, onStop, onOpenRDP, onCreateMany, onTransferKey,
 }) => {
   const [editing, setEditing] = useState<TunnelDraft | null>(null);
   const [discoverHost, setDiscoverHost] = useState<string | null>(null);
@@ -225,6 +227,8 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({
                     tunnel={t}
                     sharedPortWith={listensLocally(t) ? (sharedPorts.get(portOf(t.local_addr)) ?? []).filter((o) => o.id !== t.id).map((o) => o.name) : []}
                     onReassignPort={() => reassignPort(t)}
+                    loginUser={host.username}
+                    onTransferKey={host.key_id && !host.jump_host_id ? () => onTransferKey(host.id) : undefined}
                     confirmDelete={confirmDeleteId === t.id}
                     onToggle={() => (isRunning(t) ? onStop(t.id) : onStart(t.id, t.host_id))}
                     onEdit={() => setEditing({
@@ -272,12 +276,15 @@ const TunnelRow: React.FC<{
   /** Другие туннели с тем же локальным портом: вместе они не запустятся. */
   sharedPortWith: string[];
   onReassignPort: () => Promise<void>;
+  /** Пользователь, под которым туннель входит на сервер. */
+  loginUser: string;
+  onTransferKey?: () => void;
   confirmDelete: boolean;
   onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onOpenRDP?: () => Promise<void>;
-}> = ({ tunnel: t, sharedPortWith, onReassignPort, confirmDelete, onToggle, onEdit, onDelete, onOpenRDP }) => {
+}> = ({ tunnel: t, sharedPortWith, onReassignPort, loginUser, onTransferKey, confirmDelete, onToggle, onEdit, onDelete, onOpenRDP }) => {
   const meta = STATE_META[t.state];
   const [reassigning, setReassigning] = useState(false);
   const [rdpPending, setRdpPending] = useState(false);
@@ -396,6 +403,22 @@ const TunnelRow: React.FC<{
           {t.last_error || 'Неизвестная ошибка'}
         </p>
       ) : null}
+
+      {t.state === 'error' && onTransferKey && t.last_error?.includes('сервер отклонил ключ') && (
+        <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px] text-neutral-600 dark:text-neutral-400">
+          <span className="min-w-0">
+            Туннель входит как <span className="font-mono text-neutral-800 dark:text-neutral-200">{loginUser}</span>.
+            {loginUser === 'root' ? ' Если вход под root закрыт, перенесите ключ новому пользователю.' : ' Если на сервере работает другой пользователь, перенесите ключ ему.'}
+          </span>
+          <button
+            type="button"
+            onClick={onTransferKey}
+            className="flex shrink-0 items-center gap-1 rounded-md bg-blue-600 px-2 py-1 font-medium text-white hover:bg-blue-500"
+          >
+            <UserPlus className="h-3 w-3" /> Перенести ключ
+          </button>
+        </div>
+      )}
     </div>
   );
 };

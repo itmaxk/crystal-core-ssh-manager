@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"ssh-launcher/internal/db"
 	sshsvc "ssh-launcher/internal/ssh"
@@ -233,4 +234,78 @@ func TestTunnelLocalPortsAreUnique(t *testing.T) {
 	if moved.LocalAddr != "0.0.0.0:13390" {
 		t.Fatalf("reassigned local addr = %q, want 0.0.0.0:13390", moved.LocalAddr)
 	}
+}
+
+// Две карточки одного сервера под root, туннель на второй. Root закрыт,
+// ключ у cc-fin есть. Туннель останавливается с подсказкой; перенос на
+// первой карточке переключает и вторую, и её туннель поднимается под cc-fin.
+// Карточку того же сервера под другим пользователем перенос не трогает.
+func TestTransferKeySwitchesSiblingCards(t *testing.T) {
+	a, srv, k, h := transferFixture(t, "root")
+	installKey(t, addServerUser(t, srv, "cc-fin"), k.PublicKey)
+	installKey(t, srv.homeFor("root"), "")
+
+	h.CountryCode, h.CountryLocked = "NL", true // без запроса геолокации из теста
+	if _, err := a.SaveHost(*h); err != nil {
+		t.Fatal(err)
+	}
+	sib := *h
+	sib.ID, sib.Name = "", "vps (Bootstrap)"
+	sibling, err := a.SaveHost(sib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *h
+	other.ID, other.Name, other.Username = "", "vps admin", "admin"
+	otherHost, err := a.SaveHost(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	localPort := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	tun, err := a.SaveTunnel(db.Tunnel{HostID: sibling.ID, Name: "RDP", Direction: "L", LocalAddr: localPort, RemoteAddr: "127.0.0.1:3389"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.tunnels.StopAll)
+	if err := a.StartTunnel(tun.ID, sibling.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTunnel := func(want sshsvc.TunnelState) sshsvc.TunnelStatus {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, st := range a.tunnels.Statuses() {
+				if st.TunnelID == tun.ID && st.State == want {
+					return st
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("tunnel did not reach %s: %+v", want, a.tunnels.Statuses())
+		return sshsvc.TunnelStatus{}
+	}
+	if st := waitTunnel(sshsvc.StateError); !strings.Contains(st.LastError, "PermitRootLogin") {
+		t.Fatalf("root rejection must be explained: %q", st.LastError)
+	}
+
+	out, err := a.TransferKeyToUser(TransferKeyInput{HostID: h.ID, TargetUser: "cc-fin", SwitchHost: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.AlsoSwitched) != 1 || out.AlsoSwitched[0] != "vps (Bootstrap)" {
+		t.Fatalf("also switched = %v, want [vps (Bootstrap)]", out.AlsoSwitched)
+	}
+	if got, _ := a.store.Hosts.GetByID(a.ctx, sibling.ID); got.Username != "cc-fin" {
+		t.Fatalf("sibling card user = %q, want cc-fin", got.Username)
+	}
+	if got, _ := a.store.Hosts.GetByID(a.ctx, otherHost.ID); got.Username != "admin" {
+		t.Fatalf("card of another user changed to %q", got.Username)
+	}
+	waitTunnel(sshsvc.StateActive)
 }

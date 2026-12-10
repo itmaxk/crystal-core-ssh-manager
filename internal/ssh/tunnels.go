@@ -189,7 +189,7 @@ func (m *TunnelManager) runLoop(ctx context.Context, cfg TunnelConfig, signer ss
 				return
 			}
 			if IsPermanentDialError(err) {
-				m.park(cfg.ID, rt, ExplainPermanentDialError(err))
+				m.park(cfg.ID, rt, ExplainPermanentDialError(err, cfg.Username, sshAddr))
 				return
 			}
 			m.setState(cfg.ID, rt, StateReconnecting, err.Error())

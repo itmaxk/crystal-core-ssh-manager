@@ -1035,6 +1035,10 @@ type TransferKeyOutput struct {
 	// TargetUser ключ есть (см. sshsvc.TransferKeyResult).
 	SourceRejected bool     `json:"source_rejected"`
 	Host           *db.Host `json:"host"`
+	// AlsoSwitched — другие карточки того же сервера (тот же адрес, порт,
+	// пользователь и ключ), переключённые вместе с этой: их туннели иначе
+	// продолжили бы входить под закрытым пользователем.
+	AlsoSwitched []string `json:"also_switched"`
 }
 
 // TransferKeyToUser ставит ключ сервера пользователю TargetUser (вход
@@ -1082,6 +1086,24 @@ func (a *App) TransferKeyToUser(in TransferKeyInput) (*TransferKeyOutput, error)
 			return nil, fmt.Errorf("ключ перенесён, но сервер не переключён на «%s»: %w", target, err)
 		}
 		out.Host = saved
+
+		all, err := a.store.Hosts.List(a.ctx)
+		if err != nil {
+			return out, nil
+		}
+		for _, other := range all {
+			if other.ID == host.ID || !strings.EqualFold(other.Hostname, host.Hostname) || other.Port != host.Port ||
+				other.Username != host.Username || ptrValue(other.KeyID) != ptrValue(host.KeyID) ||
+				(other.JumpHostID != nil && *other.JumpHostID != "") {
+				continue
+			}
+			other.Username = target
+			if _, err := a.saveHost(other, false); err != nil {
+				a.warnf("transfer key: switch host %s: %v", other.Name, err)
+				continue
+			}
+			out.AlsoSwitched = append(out.AlsoSwitched, other.Name)
+		}
 	}
 	return out, nil
 }

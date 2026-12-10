@@ -559,6 +559,9 @@ func TestTunnelStopsWhenKeyRejected(t *testing.T) {
 	if !strings.Contains(st.LastError, "fail2ban") {
 		t.Errorf("error must explain why retries stopped: %q", st.LastError)
 	}
+	if !strings.Contains(st.LastError, "для «root» на ") || !strings.Contains(st.LastError, "PermitRootLogin") || !strings.Contains(st.LastError, "Перенести ключ") {
+		t.Errorf("rejected root login must name the user and suggest transferring the key: %q", st.LastError)
+	}
 	time.Sleep(2500 * time.Millisecond) // больше первого backoff (2 с)
 	if n := srv.conns.Load(); n != 1 {
 		t.Fatalf("server saw %d connections, want 1", n)

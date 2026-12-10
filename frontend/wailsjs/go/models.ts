@@ -405,6 +405,7 @@ export namespace app {
 	    key_already_present: boolean;
 	    source_rejected: boolean;
 	    host?: db.Host;
+	    also_switched: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new TransferKeyOutput(source);
@@ -415,6 +416,7 @@ export namespace app {
 	        this.key_already_present = source["key_already_present"];
 	        this.source_rejected = source["source_rejected"];
 	        this.host = this.convertValues(source["host"], db.Host);
+	        this.also_switched = source["also_switched"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

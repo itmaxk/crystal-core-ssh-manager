@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -25,9 +26,17 @@ func IsPermanentDialError(err error) bool {
 }
 
 // ExplainPermanentDialError — текст для туннеля или чата, остановленного на
-// такой ошибке.
-func ExplainPermanentDialError(err error) string {
-	reason := "сервер отклонил ключ — проверьте пользователя и ключ сервера (после переустановки ключ нужно установить заново через One-Click Bootstrap)"
+// такой ошибке. user и addr (можно пустые) — под кем и куда был вход.
+func ExplainPermanentDialError(err error, user, addr string) string {
+	who := ""
+	if user != "" && addr != "" {
+		who = fmt.Sprintf(" для «%s» на %s", user, addr)
+	}
+	reason := "сервер отклонил ключ" + who + " — проверьте пользователя и ключ сервера (после переустановки ключ нужно установить заново через One-Click Bootstrap)"
+	if user == "root" {
+		reason = "сервер отклонил ключ" + who + " — вход под root, вероятно, закрыт (VPS Setup ставит PermitRootLogin no). " +
+			"Перенесите ключ новому пользователю кнопкой «Перенести ключ» на карточке сервера или туннеля: карточка переключится на него, туннели перезапустятся"
+	}
 	msg := err.Error()
 	if errors.Is(err, ErrHostKeyMismatch) || strings.Contains(msg, "host key mismatch") || strings.Contains(msg, ErrHostKeyMismatch.Error()) {
 		reason = "ключ хоста изменился — если сервер переустановили, замените ключ через One-Click Bootstrap"

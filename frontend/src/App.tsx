@@ -304,6 +304,7 @@ export function App() {
               onStop={stopTunnel}
               onOpenRDP={openRDP}
               onCreateMany={createTunnels}
+              onTransferKey={setTransferHostId}
             />
           )}
 
