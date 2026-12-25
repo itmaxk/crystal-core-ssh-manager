@@ -56,6 +56,8 @@ export function GetAgentAccess():Promise<app.AgentAccessState>;
 
 export function GetAppVersion():Promise<string>;
 
+export function GetAutostart():Promise<app.AutostartInfo>;
+
 export function GetChatAgentPrompt():Promise<string>;
 
 export function GetChatState():Promise<app.ChatState>;
@@ -129,6 +131,8 @@ export function SaveTunnel(arg1:db.Tunnel):Promise<db.Tunnel>;
 export function SendChatFiles(arg1:Array<string>):Promise<void>;
 
 export function SendChatMessage(arg1:string):Promise<chat.Message>;
+
+export function SetAutostart(arg1:boolean):Promise<app.AutostartInfo>;
 
 export function SetDefaultKey(arg1:string):Promise<void>;
 

@@ -30,6 +30,7 @@ import { useUpdateStore } from './store/useUpdateStore';
 import { VPS_SETUP_SCRIPT, VpsSetupDialog } from './components/VpsSetupDialog';
 import { TransferKeyDialog } from './components/TransferKeyDialog';
 import { AuthorizeKeyDialog } from './components/AuthorizeKeyDialog';
+import { AutostartCard } from './components/AutostartCard';
 import { AppInstallDialog } from './components/AppInstallDialog';
 import { HostDraft, ParsedTarget } from './types/ssh';
 import { useEscape } from './hooks/useEscape';
@@ -316,6 +317,7 @@ export function App() {
               <h1 className="text-base font-semibold">Настройки</h1>
               {/* «Обновления» всегда первыми: к ним ведёт и плашка из сайдбара. */}
               <UpdateCard />
+              <AutostartCard />
               <div className="rounded-xl border border-black/10 bg-white/65 p-4 backdrop-blur-md dark:border-white/10 dark:bg-neutral-900/60">
                 <div className="text-sm font-medium">Синхронизация с ~/.ssh/config</div>
                 <p className="mt-1 text-xs text-neutral-500">

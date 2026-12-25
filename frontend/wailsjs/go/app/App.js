@@ -102,6 +102,10 @@ export function GetAppVersion() {
   return window['go']['app']['App']['GetAppVersion']();
 }
 
+export function GetAutostart() {
+  return window['go']['app']['App']['GetAutostart']();
+}
+
 export function GetChatAgentPrompt() {
   return window['go']['app']['App']['GetChatAgentPrompt']();
 }
@@ -248,6 +252,10 @@ export function SendChatFiles(arg1) {
 
 export function SendChatMessage(arg1) {
   return window['go']['app']['App']['SendChatMessage'](arg1);
+}
+
+export function SetAutostart(arg1) {
+  return window['go']['app']['App']['SetAutostart'](arg1);
 }
 
 export function SetDefaultKey(arg1) {

@@ -82,7 +82,14 @@ func main() {
 	if hasFlag("after-update") {
 		waitPreviousInstance(20 * time.Second)
 	}
-	if err := ipc.Send(ipc.Message{Type: ipc.MsgFocusOmnibar}); err == nil {
+	// Запуск при входе в систему (--autostart): если приложение уже
+	// работает, выходим молча, не поднимая его окно.
+	autostarted := hasFlag("autostart")
+	probe := ipc.Message{Type: ipc.MsgFocusOmnibar}
+	if autostarted {
+		probe = ipc.Message{Type: ipc.MsgProbe}
+	}
+	if err := ipc.Send(probe); err == nil {
 		return
 	}
 
@@ -90,12 +97,15 @@ func main() {
 	application := app.New()
 
 	err := wails.Run(&options.App{
-		Title:            "Crystal-Core SSH Manager",
-		Width:            960,
-		Height:           640,
-		MinWidth:         720,
-		MinHeight:        500,
-		Frameless:        true,
+		Title:     "Crystal-Core SSH Manager",
+		Width:     960,
+		Height:    640,
+		MinWidth:  720,
+		MinHeight: 500,
+		Frameless: true,
+		// При входе в систему — сразу в трей: туннели с «Авто» поднимаются
+		// в фоне, окно открывается значком в трее или повторным запуском.
+		StartHidden:      autostarted && app.TraySupported,
 		BackgroundColour: &options.RGBA{R: 0, G: 0, B: 0, A: 0},
 		AssetServer: &assetserver.Options{
 			Assets: assets,

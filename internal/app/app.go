@@ -85,6 +85,7 @@ func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
 	a.clipboard = newPlatformClipboard(ctx)
 	go a.cleanupUpdates()
+	go a.refreshAutostart()
 	bgCtx, cancel := context.WithCancel(context.Background())
 	a.bgCtx = bgCtx
 	a.cancelBg = cancel

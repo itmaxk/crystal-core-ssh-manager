@@ -179,6 +179,20 @@ export namespace app {
 	        this.port = source["port"];
 	    }
 	}
+	export class AutostartInfo {
+	    enabled: boolean;
+	    starts_in_tray: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AutostartInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.starts_in_tray = source["starts_in_tray"];
+	    }
+	}
 	export class BootstrapInput {
 	    hostname: string;
 	    port: number;
