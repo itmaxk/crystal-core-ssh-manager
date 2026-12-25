@@ -1,9 +1,12 @@
 package app
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"ssh-launcher/internal/crypto"
 )
 
 // fakeClipboard имитирует системный буфер; mark — номер записи.
@@ -142,4 +145,40 @@ func TestCopyKeyPassphrase(t *testing.T) {
 		t.Fatalf("copy: %v, %q", err, clip.get())
 	}
 	_ = a.ClearSecretClipboard()
+}
+
+func TestCopyPrivateKey(t *testing.T) {
+	a := newTestApp(t)
+	clip := &fakeClipboard{}
+	a.clipboard = clip
+
+	for _, pass := range []string{"", "phrase-123"} {
+		gen, err := crypto.GenerateEd25519("k", []byte(pass))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Интерфейс импортирует ключ без завершающего перевода строки.
+		k, err := a.ImportKey("k"+pass, strings.TrimSpace(string(gen.PrivateKeyPEM)), pass, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.CopyPrivateKey(k.ID); err != nil {
+			t.Fatal(err)
+		}
+		got := clip.get()
+		if got != string(gen.PrivateKeyPEM) {
+			t.Fatalf("pass %q: copied key differs from the original", pass)
+		}
+		if pass != "" {
+			if _, err := crypto.ParseKeyMetadata([]byte(got), nil); err == nil {
+				t.Fatal("key with passphrase was copied unencrypted")
+			}
+		}
+		if err := a.ClearSecretClipboard(); err != nil || clip.get() != "" {
+			t.Fatalf("clear: %v", err)
+		}
+	}
+	if _, err := a.CopyPrivateKey("missing"); err == nil {
+		t.Fatal("unknown key should fail")
+	}
 }

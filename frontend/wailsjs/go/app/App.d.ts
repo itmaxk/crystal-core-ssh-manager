@@ -28,6 +28,8 @@ export function ConnectHosts(arg1:Array<string>,arg2:string):Promise<void>;
 
 export function CopyKeyPassphrase(arg1:string):Promise<app.SecretCopied>;
 
+export function CopyPrivateKey(arg1:string):Promise<app.SecretCopied>;
+
 export function CopyRDPPassword(arg1:string):Promise<app.SecretCopied>;
 
 export function DeleteGroup(arg1:string):Promise<number>;

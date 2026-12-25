@@ -63,7 +63,7 @@ export const SecretCopyButton: React.FC<SecretCopyButtonProps> = ({ source, labe
       onClick={onClick}
       onDoubleClick={(e) => e.stopPropagation()}
       disabled={busy}
-      title={active ? 'Стереть пароль из буфера обмена сейчас' : `${title}. Буфер очистится через 15 секунд`}
+      title={active ? 'Стереть секрет из буфера обмена сейчас' : `${title}. Буфер очистится через 15 секунд`}
       aria-label={active ? `Очистить буфер обмена, осталось ${seconds} с` : title}
       className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-60 ${
         active

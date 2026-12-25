@@ -4,6 +4,7 @@ import {
   ClearSecretClipboard,
   ConnectHosts,
   CopyKeyPassphrase,
+  CopyPrivateKey,
   CopyRDPPassword,
   DeleteGroup,
   DeleteHost,
@@ -57,14 +58,14 @@ export interface GroupDraft {
   color: string;
 }
 
-/** Пароль в буфере обмена: source — `rdp:<tunnelId>` или `key:<keyId>`. */
+/** Секрет в буфере: source — `rdp:<tunnelId>`, `key:<keyId>` (фраза) или `private:<keyId>`. */
 export interface SecretClip {
   source: string;
   label: string;
   expiresAt: number;
 }
 
-export type SecretSource = { kind: 'rdp' | 'key'; id: string };
+export type SecretSource = { kind: 'rdp' | 'key' | 'private'; id: string };
 
 interface SSHStore {
   hosts: Host[];
@@ -151,7 +152,8 @@ export const useSSHStore = create<SSHStore>((set, get) => ({
 
   copySecret: async ({ kind, id }) => {
     try {
-      const res = kind === 'rdp' ? await CopyRDPPassword(id) : await CopyKeyPassphrase(id);
+      const copy = { rdp: CopyRDPPassword, key: CopyKeyPassphrase, private: CopyPrivateKey }[kind];
+      const res = await copy(id);
       set({ secretClip: { source: `${kind}:${id}`, label: res.label, expiresAt: Date.now() + res.seconds * 1000 } });
     } catch (err) {
       get().notify('error', `Копирование: ${errorMessage(err)}`);

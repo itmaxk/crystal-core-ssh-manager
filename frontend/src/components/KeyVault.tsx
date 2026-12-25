@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, Eye, EyeOff, FileUp, KeyRound, Lock, Plus, Server, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { DeleteKey, GenerateKey, GetVaultInfo, ImportKey, LockKeys, SetDefaultKey } from '../../wailsjs/go/app/App';
 import { SSHKey } from '../types/ssh';
+import { KeyMoreMenu } from './CopyPrivateKey';
 import { SecretCopyButton } from './SecretCopy';
 
 interface KeyVaultProps {
@@ -176,6 +177,7 @@ export const KeyVault: React.FC<KeyVaultProps> = ({ keys, onRefresh, onInstallKe
                 <button type="button" onClick={() => handleDelete(key.id)} className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium ${confirmDeleteId === key.id ? 'bg-red-600 text-white' : 'text-neutral-400 hover:bg-red-500/10 hover:text-red-600'}`}>
                   <Trash2 className="h-3.5 w-3.5" /> {confirmDeleteId === key.id && <span>Удалить?</span>}
                 </button>
+                <KeyMoreMenu sshKey={key} />
               </div>
             </div>
           ))}

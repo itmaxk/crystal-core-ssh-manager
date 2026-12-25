@@ -46,6 +46,10 @@ export function CopyKeyPassphrase(arg1) {
   return window['go']['app']['App']['CopyKeyPassphrase'](arg1);
 }
 
+export function CopyPrivateKey(arg1) {
+  return window['go']['app']['App']['CopyPrivateKey'](arg1);
+}
+
 export function CopyRDPPassword(arg1) {
   return window['go']['app']['App']['CopyRDPPassword'](arg1);
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"sync"
@@ -79,6 +80,34 @@ func (a *App) CopyKeyPassphrase(keyID string) (*SecretCopied, error) {
 		return nil, errors.New("у ключа нет сохранённой парольной фразы")
 	}
 	return a.copySecret(pass, "Парольная фраза ключа «"+k.Name+"»")
+}
+
+// CopyPrivateKey копирует приватный ключ в буфер на 15 секунд. Ключ с парольной
+// фразой остаётся зашифрованным ею; в интерфейс (webview) ключ не передаётся.
+func (a *App) CopyPrivateKey(keyID string) (*SecretCopied, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
+	k, err := a.store.Keys.GetByID(a.ctx, keyID)
+	if err != nil {
+		return nil, fmt.Errorf("load key: %w", err)
+	}
+	priv, err := a.vault.Decrypt(k.PrivateKeyEnc)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt private key: %w", err)
+	}
+	defer crypto.ZeroBytes(priv)
+	// Импорт обрезает последний перевод строки, а OpenSSH без него может не
+	// прочитать файл, в который вставили ключ.
+	body := bytes.TrimSpace(priv)
+	if len(body) == 0 {
+		return nil, errors.New("приватный ключ пуст")
+	}
+	out := make([]byte, len(body)+1)
+	copy(out, body)
+	out[len(body)] = '\n'
+	defer crypto.ZeroBytes(out)
+	return a.copySecret(out, "Приватный ключ «"+k.Name+"»")
 }
 
 // ClearSecretClipboard стирает скопированный пароль досрочно (кнопка «Очистить»).
